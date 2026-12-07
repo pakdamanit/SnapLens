@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>SnapLens — concept C, Lens Crop</title>
+  <desc>A round lens and a square selection overlap; the shared area flips to empty space.</desc>
+  <path fill="#000" fill-rule="evenodd" d="M108 24a84 84 0 1 0 0 168a84 84 0 1 0 0-168ZM124 108h92a16 16 0 0 1 16 16v92a16 16 0 0 1-16 16h-92a16 16 0 0 1-16-16v-92a16 16 0 0 1 16-16Z"/>
+</svg>

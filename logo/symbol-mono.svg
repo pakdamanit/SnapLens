@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>SnapLens symbol, one colour</title>
+  <desc>Four corner blades spin around a round lens hole with a centre dot.</desc>
+  <path fill="#000" d="M90 28L182 28A46 46 0 0 1 228 74L228 76L128 76A52 52 0 0 0 90 92.5ZM228 90L228 182A46 46 0 0 1 182 228L180 228L180 128A52 52 0 0 0 163.5 90ZM166 228L74 228A46 46 0 0 1 28 182L28 180L128 180A52 52 0 0 0 166 163.5ZM28 166L28 74A46 46 0 0 1 74 28L76 28L76 128A52 52 0 0 0 92.5 166Z"/>
+  <circle cx="128" cy="128" r="20" fill="#000"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>SnapLens app icon</title>
+  <desc>Dark rounded square with the SnapLens aperture frame in blue to teal and a red record dot.</desc>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#131B30"/>
+  <path fill="#3B82F6" d="M409.4 242L657.8 242A124.2 124.2 0 0 1 782 366.2L782 371.6L512 371.6A140.4 140.4 0 0 0 409.4 416.16Z"/>
+  <path fill="#2F9BF5" d="M782 409.4L782 657.8A124.2 124.2 0 0 1 657.8 782L652.4 782L652.4 512A140.4 140.4 0 0 0 607.84 409.4Z"/>
+  <path fill="#22B5E8" d="M614.6 782L366.2 782A124.2 124.2 0 0 1 242 657.8L242 652.4L512 652.4A140.4 140.4 0 0 0 614.6 607.84Z"/>
+  <path fill="#14CFC8" d="M242 614.6L242 366.2A124.2 124.2 0 0 1 366.2 242L371.6 242L371.6 512A140.4 140.4 0 0 0 416.16 614.6Z"/>
+  <circle cx="512" cy="512" r="54" fill="#FF5A52"/>
+</svg>

@@ -1,0 +1,34 @@
+name: SnapLens
+options:
+  bundleIdPrefix: com.hamed
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.5"
+    CURRENT_PROJECT_VERSION: "6"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_LSUIElement: YES
+    INFOPLIST_KEY_CFBundleDisplayName: SnapLens
+    INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Hamed Pakdaman"
+    COMBINE_HIDPI_IMAGES: YES
+targets:
+  SnapLens:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: SnapLens
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.hamed.SnapLens
+        PRODUCT_NAME: SnapLens
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

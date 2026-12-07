@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>SnapLens — concept B, S-Frame</title>
+  <desc>Two opposite selection corners form a letter S, with a lens dot in the centre.</desc>
+  <path fill="#000" d="M196 37H60a15 15 0 0 0-15 15V112a15 15 0 0 0 30 0V67H196a15 15 0 0 0 0-30ZM60 219H196a15 15 0 0 0 15-15V144a15 15 0 0 0-30 0V189H60a15 15 0 0 0 0 30Z"/>
+  <circle cx="128" cy="128" r="22" fill="#000"/>
+</svg>

@@ -1,0 +1,428 @@
+import AppKit
+import ScreenCaptureKit
+
+final class CaptureCoordinator: ObservableObject {
+    private let state: AppState
+    private var overlay: SelectionOverlayController?
+    private var recorder: ScreenRecorder?
+    private var pendingMode: Mode = .screenshot
+    private var durationTimer: Timer?
+    // Hard cap: stop a recording automatically after this many seconds so a
+    // forgotten recording can't grow without bound.
+    private let maxRecordingSeconds: TimeInterval = 600   // 10 minutes
+    // Set synchronously the moment a recording is requested, before the stream
+    // finishes starting (which is async). Prevents a second toggle from starting
+    // a duplicate recording during that window.
+    private var recordingActive = false
+    // If a stop arrives before the recorder finishes its async start-up, we
+    // remember it and stop as soon as the recorder is assigned. Without this the
+    // stop is a no-op (recorder still nil), the stream keeps writing, and the
+    // file never gets a moov atom → corrupt.
+    private var stopRequested = false
+
+    private var annotator: AnnotationController?
+    private var scrollSession: ScrollCaptureSession?
+
+    enum Mode { case screenshot, record, scroll }
+
+    init(state: AppState) {
+        self.state = state
+    }
+
+    func start() {
+        Notifier.requestPermission()
+    }
+
+    func stop() {
+        recorder?.stop()
+    }
+
+    // MARK: - Entry points (menu / hotkeys)
+
+    func startScreenshot() {
+        guard overlay == nil, scrollSession == nil else { return }
+        annotator?.close()
+        presentOverlay(mode: .screenshot)
+    }
+
+    /// Starts a scrolling capture, or finishes the one that is running.
+    func toggleScrollCapture() {
+        if let session = scrollSession {
+            session.finish()
+            return
+        }
+        guard overlay == nil, !recordingActive else { return }
+        annotator?.close()
+        presentOverlay(mode: .scroll)
+    }
+
+    func toggleRecording() {
+        if recordingActive {
+            stopRecording()
+        } else {
+            startRecording()
+        }
+    }
+
+    func startRecording() {
+        guard overlay == nil, !recordingActive, scrollSession == nil else { return }
+        annotator?.close()
+        presentOverlay(mode: .record)
+    }
+
+    func stopRecording() {
+        guard recordingActive else { return }
+        recordingActive = false
+        durationTimer?.invalidate()
+        durationTimer = nil
+        if let recorder = recorder {
+            recorder.stop()
+        } else {
+            // Recorder still starting up — stop it the moment it's ready.
+            stopRequested = true
+        }
+        // UI flips off when the file finishes; show a saving hint meanwhile.
+        Notifier.notify(title: "SnapLens", body: "Saving recording…")
+    }
+
+    // MARK: - Recent captures (menu actions)
+
+    func copyCapture(_ url: URL) {
+        let image = ShareUploader.canShare(url) ? NSImage(contentsOf: url) : nil
+        Clipboard.copy(image: image, fileURL: url,
+                       copyImage: image != nil, copyFile: true)
+        state.flash("Copied")
+    }
+
+    func openCapture(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    func revealCapture(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func trashCapture(_ url: URL) {
+        NSWorkspace.shared.recycle([url]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.state.refreshRecent() }
+        }
+    }
+
+    /// Uploads the image (once) and puts its public link on the clipboard.
+    func shareCapture(_ url: URL) {
+        let key = url.path
+        let thumb = ThumbnailCache.shared.cached(for: url)
+        if let link = state.shareLinks[key] {
+            copyLink(link)
+            ShareLinkPanel.show(link: link, thumbnail: thumb)
+            return
+        }
+        guard ShareUploader.canShare(url) else {
+            Notifier.error("Only images can be shared as a link.")
+            return
+        }
+        guard !state.sharing.contains(key), confirmFirstShare() else { return }
+
+        state.sharing.insert(key)
+        state.flash("Uploading…")
+        let panel = ShareLinkPanel.showUploading(thumbnail: thumb)
+        if thumb == nil {
+            Task { @MainActor in
+                if let t = await ThumbnailCache.shared.thumbnail(for: url) {
+                    panel.updateThumbnail(t)
+                }
+            }
+        }
+        let proxy = state.proxySettings
+        Task { [weak self] in
+            let result: Result<String, Error>
+            do {
+                result = .success(try await ShareUploader.upload(fileURL: url, proxy: proxy))
+            } catch {
+                result = .failure(error)
+            }
+            await MainActor.run {
+                guard let self = self else { return }
+                self.state.sharing.remove(key)
+                switch result {
+                case .success(let link):
+                    self.state.shareLinks[key] = link
+                    self.copyLink(link)
+                    panel.finish(link: link)
+                case .failure(let error):
+                    self.state.flash("Share failed")
+                    panel.fail(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func copyLink(_ link: String) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(link, forType: .string)
+        state.flash("Link copied")
+    }
+
+    /// One-time warning: a shared image is public and cannot be removed.
+    private func confirmFirstShare() -> Bool {
+        let key = "shareWarningAccepted"
+        if UserDefaults.standard.bool(forKey: key) { return true }
+        let alert = NSAlert()
+        alert.messageText = "Share this image with a public link?"
+        alert.informativeText = "The image is uploaded to freeimage.host. Anyone with the link can see it, and it cannot be deleted later. You will not be asked again."
+        alert.addButton(withTitle: "Share")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        UserDefaults.standard.set(true, forKey: key)
+        return true
+    }
+
+    // MARK: - Overlay
+
+    private func presentOverlay(mode: Mode) {
+        let controller = SelectionOverlayController()
+        controller.delegate = self
+        pendingMode = mode
+        overlay = controller
+        controller.show()
+        Timing.mark("overlay windows ordered front")
+        // Permission check talks to a system service and can be slow, so it
+        // runs after the overlay is already on screen.
+        DispatchQueue.main.async { Permissions.requestScreenCapture() }
+    }
+
+    // MARK: - Selection result
+
+    private func handleSelection(screen: NSScreen, rect: NSRect) {
+        switch pendingMode {
+        case .screenshot:
+            performScreenshot(screen: screen, rect: rect)
+        case .record:
+            confirmThenStartVideo(screen: screen, rect: rect)
+        case .scroll:
+            startScrollSession(screen: screen, rect: rect)
+        }
+    }
+
+    // Ask the user to confirm before a recording begins. Cancel aborts cleanly
+    // without touching recorder state.
+    private func confirmThenStartVideo(screen: NSScreen, rect: NSRect) {
+        let alert = NSAlert()
+        alert.messageText = "Start recording?"
+        alert.informativeText = "Recording stops automatically after 10 minutes."
+        alert.addButton(withTitle: "Start")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            startVideo(screen: screen, rect: rect)
+        }
+    }
+
+    // MARK: - Screenshot
+
+    private func performScreenshot(screen: NSScreen, rect: NSRect) {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            guard let image = await ScreenshotCapture.capture(screen: screen, rect: rect) else {
+                if !Permissions.hasScreenCapture {
+                    Notifier.error("Grant Screen Recording access to SnapLens in System Settings.")
+                    Permissions.openScreenCaptureSettings()
+                } else {
+                    Notifier.error("Could not capture the screen.")
+                }
+                return
+            }
+            self.saveScreenshot(image, screen: screen, rect: rect)
+        }
+    }
+
+    // MARK: - Scrolling screenshot
+
+    private func startScrollSession(screen: NSScreen, rect: NSRect) {
+        let session = ScrollCaptureSession()
+        session.onFinish = { [weak self] image in
+            guard let self = self else { return }
+            self.scrollSession = nil
+            if let image = image {
+                self.saveScreenshot(image, screen: nil, rect: .zero)
+            }
+        }
+        scrollSession = session
+        session.start(screen: screen, rect: rect)
+    }
+
+    /// Saves + copies at once. Then, for normal screenshots, shows the drawing
+    /// tools on top of the captured area; each drawing change re-saves and
+    /// re-copies the same file.
+    private func saveScreenshot(_ image: NSImage, screen: NSScreen?, rect: NSRect) {
+        do {
+            try CaptureStorage.ensureFolder(state.saveFolder)
+            let url = CaptureStorage.newURL(for: "png", in: state.saveFolder)
+            try CaptureStorage.writePNG(image, to: url)
+
+            Clipboard.copy(image: image, fileURL: url,
+                           copyImage: state.copyImageToClipboard,
+                           copyFile: state.copyFileToClipboard)
+
+            state.lastCaptureURL = url
+            state.refreshRecent()
+            Notifier.notify(title: "Screenshot copied", body: url.lastPathComponent, openURL: url)
+            if state.revealInFinder {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } else if state.showDrawingTools, let screen = screen {
+                showDrawingTools(image: image, screen: screen, rect: rect, url: url)
+            }
+        } catch {
+            Notifier.error("Failed to save screenshot: \(error.localizedDescription)")
+        }
+    }
+
+    private func showDrawingTools(image: NSImage, screen: NSScreen, rect: NSRect, url: URL) {
+        let controller = AnnotationController()
+        controller.onImageChanged = { [weak self] edited in
+            guard let self = self else { return }
+            do {
+                try CaptureStorage.writePNG(edited, to: url)
+                Clipboard.copy(image: edited, fileURL: url,
+                               copyImage: self.state.copyImageToClipboard,
+                               copyFile: self.state.copyFileToClipboard)
+            } catch {
+                Notifier.error("Failed to save drawing: \(error.localizedDescription)")
+            }
+        }
+        controller.onShare = { [weak self] in self?.shareCapture(url) }
+        controller.onClosed = { [weak self, weak controller] in
+            if self?.annotator === controller { self?.annotator = nil }
+        }
+        annotator = controller
+        controller.show(image: image, screen: screen, rect: rect)
+    }
+
+    // MARK: - Video
+
+    private func startVideo(screen: NSScreen, rect: NSRect) {
+        guard let displayID = screen.displayID else {
+            Notifier.error("Could not identify the display.")
+            return
+        }
+
+        do {
+            try CaptureStorage.ensureFolder(state.saveFolder)
+        } catch {
+            Notifier.error("Could not create save folder.")
+            return
+        }
+
+        // Mark active synchronously so a quick second toggle stops (not restarts).
+        recordingActive = true
+
+        let url = CaptureStorage.newURL(for: "mp4", in: state.saveFolder)
+        let scale = screen.backingScaleFactor
+
+        Task { [weak self] in
+            guard let self = self else { return }
+            do {
+                let content = try await SCShareableContent.current
+                guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    await MainActor.run {
+                        self.recordingActive = false
+                        Notifier.error("Display not available for recording.")
+                    }
+                    return
+                }
+
+                // Exclude SnapLens's own windows (selection overlay) so the gray
+                // dim never appears in the recording.
+                let ownBundleID = Bundle.main.bundleIdentifier
+                let excluded = content.windows.filter {
+                    $0.owningApplication?.bundleIdentifier == ownBundleID
+                }
+
+                let recorder = ScreenRecorder()
+                recorder.onFinish = { [weak self] result in
+                    DispatchQueue.main.async {
+                        self?.handleRecordingFinish(result)
+                    }
+                }
+                try recorder.start(display: display,
+                                   excludingWindows: excluded,
+                                   region: CGRect(x: rect.minX, y: rect.minY,
+                                                  width: rect.width, height: rect.height),
+                                   scaleFactor: scale,
+                                   outputURL: url,
+                                   showsCursor: self.state.showCursor)
+
+                await MainActor.run {
+                    self.recorder = recorder
+                    // A stop may have been requested while the stream was still
+                    // starting — honor it now instead of leaving it running.
+                    if self.stopRequested {
+                        self.stopRequested = false
+                        recorder.stop()
+                        return
+                    }
+                    self.state.isRecording = true
+                    self.state.recordingDuration = 0
+                    self.startDurationTimer()
+                    Notifier.notify(title: "Recording started", body: "Press ⌘⇧2 to stop.")
+                }
+            } catch {
+                await MainActor.run {
+                    self.recordingActive = false
+                    Notifier.error("Recording failed: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func handleRecordingFinish(_ result: Result<URL, Error>) {
+        recordingActive = false
+        stopRequested = false
+        state.isRecording = false
+        durationTimer?.invalidate()
+        durationTimer = nil
+
+        switch result {
+        case .success(let url):
+            Clipboard.copy(image: nil, fileURL: url,
+                           copyImage: false,
+                           copyFile: state.copyFileToClipboard)
+            state.lastCaptureURL = url
+            state.refreshRecent()
+            Notifier.notify(title: "Recording saved", body: url.lastPathComponent, openURL: url)
+            if state.revealInFinder {
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            }
+        case .failure(let error):
+            Notifier.error("Recording failed: \(error.localizedDescription)")
+        }
+        recorder = nil
+    }
+
+    private func startDurationTimer() {
+        durationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.state.recordingDuration += 1
+                if self.state.recordingDuration >= self.maxRecordingSeconds {
+                    Notifier.notify(title: "SnapLens",
+                                    body: "Recording reached the 10-minute limit — stopping.")
+                    self.stopRecording()
+                }
+            }
+        }
+    }
+}
+
+extension CaptureCoordinator: SelectionOverlayDelegate {
+    func overlayDidComplete(screen: NSScreen, rect: NSRect) {
+        overlay = nil
+        handleSelection(screen: screen, rect: rect)
+    }
+
+    func overlayDidCancel() {
+        overlay = nil
+    }
+}

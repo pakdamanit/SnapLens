@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>SnapLens symbol</title>
+  <desc>Four blue-to-teal corner blades spin around a lens hole with a red record dot.</desc>
+  <path fill="#3B82F6" d="M90 28L182 28A46 46 0 0 1 228 74L228 76L128 76A52 52 0 0 0 90 92.5Z"/>
+  <path fill="#2F9BF5" d="M228 90L228 182A46 46 0 0 1 182 228L180 228L180 128A52 52 0 0 0 163.5 90Z"/>
+  <path fill="#22B5E8" d="M166 228L74 228A46 46 0 0 1 28 182L28 180L128 180A52 52 0 0 0 166 163.5Z"/>
+  <path fill="#14CFC8" d="M28 166L28 74A46 46 0 0 1 74 28L76 28L76 128A52 52 0 0 0 92.5 166Z"/>
+  <circle cx="128" cy="128" r="20" fill="#FF5A52"/>
+</svg>

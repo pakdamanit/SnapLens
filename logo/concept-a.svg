@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>SnapLens — concept A, Aperture Frame</title>
+  <desc>A rounded capture square split into four corner blades that spin around a round lens hole.</desc>
+  <path fill="#000" d="M88 28L182 28A46 46 0 0 1 228 74L228 76L128 76A52 52 0 0 0 88 94.77ZM228 88L228 182A46 46 0 0 1 182 228L180 228L180 128A52 52 0 0 0 161.23 88ZM168 228L74 228A46 46 0 0 1 28 182L28 180L128 180A52 52 0 0 0 168 161.23ZM28 168L28 74A46 46 0 0 1 74 28L76 28L76 128A52 52 0 0 0 94.77 168Z"/>
+</svg>
