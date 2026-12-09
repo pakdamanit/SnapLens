@@ -204,6 +204,16 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     private func wirePanel(_ panel: ShareLinkPanel, url: URL) {
+        panel.selectHost(state.shareProvider)
+        // Another host from the share window: becomes the default and
+        // uploads this image there now.
+        panel.onChangeHost = { [weak self] id in
+            guard let self = self, !self.state.sharing.contains(url.path) else { return }
+            self.state.shareProvider = id
+            if id != "auto" { self.state.shareFallback = false }
+            self.state.shareLinks[url.path] = nil
+            self.shareCapture(url)
+        }
         panel.onRetry = { [weak self] in
             self?.state.shareLinks[url.path] = nil
             self?.shareCapture(url)

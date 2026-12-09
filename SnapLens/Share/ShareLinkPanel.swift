@@ -21,6 +21,9 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
     /// Set by the coordinator.
     var onRetry: (() -> Void)?
     var onRemove: ((String) -> Void)?
+    /// User picked another host in the "Upload to" menu (provider id or "auto").
+    var onChangeHost: ((String) -> Void)?
+    private let hostPicker = NSPopUpButton(frame: .zero, pullsDown: false)
 
     /// Shows the panel (reusing the open one) in the uploading state.
     @discardableResult
@@ -98,6 +101,18 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         retryButton.action = #selector(retryClicked)
         retryButton.bezelStyle = .rounded
 
+        hostPicker.controlSize = .small
+        hostPicker.font = .systemFont(ofSize: 11)
+        hostPicker.addItem(withTitle: "Auto")
+        hostPicker.lastItem?.representedObject = "auto"
+        for p in ShareUploader.providers {
+            hostPicker.addItem(withTitle: p.name)
+            hostPicker.lastItem?.representedObject = p.id
+        }
+        hostPicker.target = self
+        hostPicker.action = #selector(hostPicked)
+        hostPicker.toolTip = "Upload this image to another host"
+
         progressBar.style = .bar
         progressBar.isIndeterminate = false
         progressBar.minValue = 0
@@ -112,7 +127,15 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         header.spacing = 6
         let buttons = NSStackView(views: [linkField, copyButton, openButton])
         buttons.spacing = 6
-        let extras = NSStackView(views: [markdownButton, removeButton, retryButton])
+        let uploadTo = NSTextField(labelWithString: "Upload to:")
+        uploadTo.font = .systemFont(ofSize: 11)
+        uploadTo.textColor = .secondaryLabelColor
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let extras = NSStackView(views: [markdownButton, removeButton, retryButton, spacer,
+                                         uploadTo, hostPicker])
+        extras.translatesAutoresizingMaskIntoConstraints = false
+        extras.widthAnchor.constraint(greaterThanOrEqualToConstant: 400).isActive = true
         extras.spacing = 6
         let right = NSStackView(views: [header, progressBar, buttons, extras])
         right.orientation = .vertical
@@ -294,6 +317,18 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         removeButton.isEnabled = false
         removeButton.title = "Removing…"
         onRemove?(link)
+    }
+
+    /// Shows the provider the next upload will use.
+    func selectHost(_ id: String) {
+        if let item = hostPicker.itemArray.first(where: { ($0.representedObject as? String) == id }) {
+            hostPicker.select(item)
+        }
+    }
+
+    @objc private func hostPicked() {
+        guard let id = hostPicker.selectedItem?.representedObject as? String else { return }
+        onChangeHost?(id)
     }
 
     @objc private func retryClicked() {

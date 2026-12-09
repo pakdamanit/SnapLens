@@ -285,8 +285,8 @@ enum ShareUploader {
                         let (link, del) = try await host.upload(data, ext, session, options) { f in
                             tracker.update(host.name, f)
                         }
-                        guard await linkWorks(link, session: session) else {
-                            return .failed(host: host.name, reason: "link did not open", reached: true)
+                        guard await linkWorks(link, session: session, fullSize: data.count) else {
+                            return .failed(host: host.name, reason: "link did not serve the full image", reached: true)
                         }
                         return .done(ShareResult(link: link, host: host.name, deleteURL: del))
                     } catch let e as UploadError {
@@ -359,22 +359,35 @@ enum ShareUploader {
         return await linkWorks(link, session: session, attempts: 1)
     }
 
-    /// Downloads the start of the link and checks it is a real image. A new
-    /// upload can take a moment to appear, so it retries a few times.
-    private static func linkWorks(_ link: String, session: URLSession, attempts: Int = 3) async -> Bool {
-        guard let url = URL(string: link) else { return false }
+    /// Checks the link really serves the image.
+    /// - `fullSize` given (new upload): downloads the WHOLE image and needs the
+    ///   exact byte count. A CDN can serve a half-written new upload (seen on
+    ///   sxcu: the image looked cut in the browser); this waits until the full
+    ///   file is served, and also warms the CDN cache with the complete image.
+    /// - No `fullSize` (re-check of a saved link): only the first 1 KB.
+    /// A new upload can take a moment to appear, so it retries a few times.
+    private static func linkWorks(_ link: String, session: URLSession,
+                                  fullSize: Int? = nil, attempts: Int = 4) async -> Bool {
+        guard let base = URL(string: link) else { return false }
         for attempt in 0..<attempts {
             if Task.isCancelled { return false }
             if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 10
-            request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+            var request = URLRequest(url: base)
+            request.timeoutInterval = fullSize == nil ? 10 : 30
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            if fullSize == nil {
+                request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+            }
             guard let (data, response) = try? await session.data(for: request),
                   let http = response as? HTTPURLResponse else { continue }
             let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
             // 404 pages can still say image/png (freeimage did), so also
-            // require a real status and more than a tiny placeholder.
-            if (200...299).contains(http.statusCode), type.hasPrefix("image/"), data.count > 200 {
+            // require a real status and real content.
+            guard (200...299).contains(http.statusCode), type.hasPrefix("image/") else { continue }
+            if let fullSize = fullSize {
+                if data.count == fullSize { return true }
+                NSLog("SnapLens share: %@ served %d of %d bytes, retrying", link, data.count, fullSize)
+            } else if data.count > 200 {
                 return true
             }
         }
