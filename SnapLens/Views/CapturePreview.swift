@@ -9,6 +9,17 @@ import QuartzCore
 /// - `update` swaps in a new image and flashes "Copied to clipboard" so the
 ///   user sees the clipboard now holds the edited image.
 final class CapturePreview {
+    /// Same actions as the Recent captures grid in the menu. Set once by the
+    /// coordinator.
+    struct Actions {
+        var open: (URL) -> Void
+        var copy: (URL) -> Void
+        var share: (URL) -> Void
+        var reveal: (URL) -> Void
+        var trash: (URL) -> Void
+    }
+    static var actions: Actions?
+
     private static var current: CapturePreview?
 
     private let panel: NSPanel
@@ -65,6 +76,26 @@ final class CapturePreview {
             self?.close()
         }
         view.onDragEnded = { [weak self] in self?.close() }
+        view.onAction = { [weak self] kind in
+            guard let self = self, let url = self.view.url, let actions = Self.actions else { return }
+            switch kind {
+            case .open:
+                actions.open(url)
+                self.close()
+            case .copy:
+                actions.copy(url)
+                self.view.flash(copied: true, refreshed: true)
+                self.scheduleHide()
+            case .share:
+                actions.share(url)
+            case .reveal:
+                actions.reveal(url)
+                self.close()
+            case .trash:
+                actions.trash(url)
+                self.close()
+            }
+        }
         view.onHoverChanged = { [weak self] hovering in
             if hovering { self?.hideWork?.cancel() } else { self?.scheduleHide() }
         }
@@ -104,8 +135,15 @@ final class CapturePreview {
 /// Thumbnail + "Copied to clipboard" badge. Acts as a drag source for the file.
 /// The picture is drawn with plain CALayers (not NSImageView) so the refresh
 /// bounce can scale from its center.
+enum PreviewAction { case open, copy, share, reveal, trash }
+
 private final class PreviewView: NSView, NSDraggingSource {
     static let size = NSSize(width: 220, height: 170)
+
+    var onAction: ((PreviewAction) -> Void)?
+    /// Hover buttons over the picture, like the menu's Recent captures grid.
+    private let buttonBar = NSStackView()
+    private let buttonBarBack = NSView()
 
     var url: URL?
     var onClick: (() -> Void)?
@@ -149,6 +187,22 @@ private final class PreviewView: NSView, NSDraggingSource {
         badgeBox.addSubview(badge)
         addSubview(badgeBox)
 
+        buttonBarBack.wantsLayer = true
+        buttonBarBack.layer?.cornerRadius = 15
+        buttonBarBack.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        buttonBar.orientation = .horizontal
+        buttonBar.spacing = 6
+        buttonBar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
+        for (symbol, tip, kind) in [("doc.on.doc", "Copy", PreviewAction.copy),
+                                    ("link", "Share link", .share),
+                                    ("folder", "Show in Finder", .reveal),
+                                    ("trash", "Move to Trash", .trash)] {
+            buttonBar.addArrangedSubview(makeButton(symbol, tip, kind))
+        }
+        buttonBarBack.addSubview(buttonBar)
+        buttonBarBack.alphaValue = 0
+        addSubview(buttonBarBack)
+
         addTrackingArea(NSTrackingArea(rect: .zero,
                                        options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
                                        owner: self, userInfo: nil))
@@ -156,11 +210,61 @@ private final class PreviewView: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private func makeButton(_ symbol: String, _ tip: String, _ kind: PreviewAction) -> NSButton {
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
+            .withSymbolConfiguration(config)
+        let button = PreviewButton(image: image ?? NSImage(), target: self,
+                                   action: #selector(buttonClicked(_:)))
+        button.kind = kind
+        button.isBordered = false
+        button.contentTintColor = .white
+        button.toolTip = tip
+        button.wantsLayer = true
+        button.layer?.cornerRadius = 11
+        button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        return button
+    }
+
+    @objc private func buttonClicked(_ sender: PreviewButton) {
+        onAction?(sender.kind)
+    }
+
+    // Right-click: same menu as a Recent capture in the menu bar.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        func item(_ title: String, _ kind: PreviewAction) {
+            let i = NSMenuItem(title: title, action: #selector(menuClicked(_:)), keyEquivalent: "")
+            i.target = self
+            i.representedObject = kind
+            menu.addItem(i)
+        }
+        item("Open", .open)
+        item("Copy", .copy)
+        item("Share Link", .share)
+        item("Show in Finder", .reveal)
+        menu.addItem(.separator())
+        item("Move to Trash", .trash)
+        return menu
+    }
+
+    @objc private func menuClicked(_ sender: NSMenuItem) {
+        if let kind = sender.representedObject as? PreviewAction { onAction?(kind) }
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // All clicks/drags come here, not to the subviews.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        frame.contains(point) ? self : nil
+        guard frame.contains(point) else { return nil }
+        if buttonBarBack.alphaValue > 0,
+           let hit = super.hitTest(point), hit is PreviewButton {
+            return hit
+        }
+        return self
     }
 
     func setImage(_ image: NSImage) {
@@ -196,6 +300,12 @@ private final class PreviewView: NSView, NSDraggingSource {
         imageLayer.position = CGPoint(x: imageFrame.midX, y: imageFrame.midY)
         flashLayer.frame = imageLayer.bounds
         CATransaction.commit()
+
+        let barSize = buttonBar.fittingSize
+        buttonBarBack.frame = NSRect(x: imageFrame.maxX - barSize.width - 6,
+                                     y: imageFrame.maxY - barSize.height - 6,
+                                     width: barSize.width, height: barSize.height)
+        buttonBar.frame = buttonBarBack.bounds
 
         badge.sizeToFit()
         let bw = badge.frame.width + 20
@@ -263,11 +373,20 @@ private final class PreviewView: NSView, NSDraggingSource {
     override func mouseEntered(with event: NSEvent) {
         isHovering = true
         onHoverChanged?(true)
+        setButtonsVisible(true)
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovering = false
         onHoverChanged?(false)
+        setButtonsVisible(false)
+    }
+
+    private func setButtonsVisible(_ visible: Bool) {
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            buttonBarBack.animator().alphaValue = visible ? 1 : 0
+        }
     }
 
     // MARK: Click / drag
@@ -301,4 +420,9 @@ private final class PreviewView: NSView, NSDraggingSource {
                          operation: NSDragOperation) {
         if operation != [] { onDragEnded?() }
     }
+}
+
+private final class PreviewButton: NSButton {
+    var kind: PreviewAction = .copy
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

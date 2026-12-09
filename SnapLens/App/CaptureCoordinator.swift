@@ -27,6 +27,16 @@ final class CaptureCoordinator: ObservableObject {
 
     init(state: AppState) {
         self.state = state
+        CapturePreview.actions = .init(
+            open: { [weak self] in self?.openCapture($0) },
+            copy: { [weak self] in self?.copyCapture($0) },
+            share: { [weak self] in self?.shareCapture($0) },
+            reveal: { [weak self] in self?.revealCapture($0) },
+            trash: { [weak self] url in
+                // Close the drawing tools first so they can't re-save the file.
+                self?.annotator?.close()
+                self?.trashCapture(url)
+            })
     }
 
     func start() {
