@@ -15,6 +15,7 @@ final class CapturePreview {
         var open: (URL) -> Void
         var copy: (URL) -> Void
         var copyPath: (URL) -> Void
+        var saveTo: (URL, FileManager.SearchPathDirectory) -> Bool
         var share: (URL) -> Void
         var reveal: (URL) -> Void
         var trash: (URL) -> Void
@@ -91,6 +92,13 @@ final class CapturePreview {
                 actions.copyPath(url)
                 self.view.flash(copied: true, refreshed: true, message: "✓ Path copied")
                 self.scheduleHide()
+            case .saveDocuments, .saveDownloads:
+                let docs = kind == .saveDocuments
+                if actions.saveTo(url, docs ? .documentDirectory : .downloadsDirectory) {
+                    self.view.flash(copied: true, refreshed: true,
+                                    message: docs ? "✓ Saved to Documents" : "✓ Saved to Downloads")
+                }
+                self.scheduleHide()
             case .share:
                 actions.share(url)
             case .reveal:
@@ -140,7 +148,7 @@ final class CapturePreview {
 /// Thumbnail + "Copied to clipboard" badge. Acts as a drag source for the file.
 /// The picture is drawn with plain CALayers (not NSImageView) so the refresh
 /// bounce can scale from its center.
-enum PreviewAction { case open, copy, copyPath, share, reveal, trash }
+enum PreviewAction { case open, copy, copyPath, saveDocuments, saveDownloads, share, reveal, trash }
 
 private final class PreviewView: NSView, NSDraggingSource {
     static let size = NSSize(width: 220, height: 170)
@@ -251,6 +259,8 @@ private final class PreviewView: NSView, NSDraggingSource {
         item("Open", .open)
         item("Copy", .copy)
         item("Copy Path", .copyPath)
+        item("Save to Documents", .saveDocuments)
+        item("Save to Downloads", .saveDownloads)
         item("Share Link", .share)
         item("Show in Finder", .reveal)
         menu.addItem(.separator())

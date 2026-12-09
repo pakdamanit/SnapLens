@@ -31,6 +31,7 @@ final class CaptureCoordinator: ObservableObject {
             open: { [weak self] in self?.openCapture($0) },
             copy: { [weak self] in self?.copyCapture($0) },
             copyPath: { [weak self] in self?.copyPath($0) },
+            saveTo: { [weak self] in self?.saveCopy($0, to: $1) != nil },
             share: { [weak self] in self?.shareCapture($0) },
             reveal: { [weak self] in self?.revealCapture($0) },
             trash: { [weak self] url in
@@ -111,6 +112,31 @@ final class CaptureCoordinator: ObservableObject {
         pb.clearContents()
         pb.setString(url.path, forType: .string)
         state.flash("Path copied")
+    }
+
+    /// Copies the capture into ~/Documents or ~/Downloads (handy for email
+    /// attachments). Keeps the name; adds "-2", "-3"… if it already exists.
+    /// Returns the new file, or nil on failure.
+    @discardableResult
+    func saveCopy(_ url: URL, to dir: FileManager.SearchPathDirectory) -> URL? {
+        let fm = FileManager.default
+        guard let folder = fm.urls(for: dir, in: .userDomainMask).first else { return nil }
+        let base = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        var dest = folder.appendingPathComponent(url.lastPathComponent)
+        var counter = 2
+        while fm.fileExists(atPath: dest.path) {
+            dest = folder.appendingPathComponent("\(base)-\(counter)").appendingPathExtension(ext)
+            counter += 1
+        }
+        do {
+            try fm.copyItem(at: url, to: dest)
+            state.flash("Saved to \(folder.lastPathComponent)")
+            return dest
+        } catch {
+            Notifier.error("Could not save to \(folder.lastPathComponent): \(error.localizedDescription)")
+            return nil
+        }
     }
 
     func openCapture(_ url: URL) {
