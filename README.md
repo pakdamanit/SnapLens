@@ -6,7 +6,9 @@ Created by **Hamed Pakdaman**.
 
 ## Features
 
-- **Capture Region** — select an area, save a PNG.
+- **Capture Region** — select an area, save a PNG. Shows the mouse position before you drag.
+- **Window capture** — press Space in the selection overlay, then click a window to capture just that window.
+- **Corner preview** — small preview after each capture; drag it into any app or click to open. Flashes when drawing updates the clipboard.
 - **Scrolling Capture** — capture a long page by scrolling; frames are stitched into one image.
 - **Record Region** — record part of the screen to an MP4.
 - **Drawing tools** — pen, arrow, rectangle and text on top of a fresh screenshot, with undo.

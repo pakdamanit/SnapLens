@@ -26,6 +26,33 @@ enum ScreenshotCapture {
         }
     }
 
+    /// Captures one window by itself (like ⌘⇧4 then Space). Works even if other
+    /// windows cover part of it. No shadow, full Retina pixels.
+    static func captureWindow(id: CGWindowID) async -> NSImage? {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(
+            false, onScreenWindowsOnly: true),
+              let window = content.windows.first(where: { $0.windowID == id }) else {
+            return nil
+        }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let size = filter.contentRect.size
+        let scale = CGFloat(filter.pointPixelScale)
+
+        let config = SCStreamConfiguration()
+        config.width = Int((size.width * scale).rounded())
+        config.height = Int((size.height * scale).rounded())
+        config.captureResolution = .best
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        do {
+            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                                     configuration: config)
+            return NSImage(cgImage: cgImage, size: size)
+        } catch {
+            return nil
+        }
+    }
+
     /// Builds the capture setup for a region. Reusable for many frames in a row
     /// (scrolling capture), which is much faster than rebuilding it each time.
     static func makeFilter(displayID: CGDirectDisplayID, rect: NSRect,

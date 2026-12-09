@@ -222,10 +222,16 @@ final class CaptureCoordinator: ObservableObject {
 
     // MARK: - Screenshot
 
-    private func performScreenshot(screen: NSScreen, rect: NSRect) {
+    private func performScreenshot(screen: NSScreen, rect: NSRect, windowID: CGWindowID? = nil) {
         Task { @MainActor [weak self] in
             guard let self = self else { return }
-            guard let image = await ScreenshotCapture.capture(screen: screen, rect: rect) else {
+            let captured: NSImage?
+            if let windowID = windowID {
+                captured = await ScreenshotCapture.captureWindow(id: windowID)
+            } else {
+                captured = await ScreenshotCapture.capture(screen: screen, rect: rect)
+            }
+            guard let image = captured else {
                 if !Permissions.hasScreenCapture {
                     Notifier.error("Grant Screen Recording access to SnapLens in System Settings.")
                     Permissions.openScreenCaptureSettings()
@@ -268,6 +274,8 @@ final class CaptureCoordinator: ObservableObject {
 
             state.lastCaptureURL = url
             state.refreshRecent()
+            CapturePreview.show(image: image, url: url, copied: copiedToClipboard,
+                                screen: screen)
             Notifier.notify(title: "Screenshot copied", body: url.lastPathComponent, openURL: url)
             if state.revealInFinder {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -279,6 +287,11 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
+    /// True when settings put something on the clipboard after a capture.
+    private var copiedToClipboard: Bool {
+        state.copyImageToClipboard || state.copyFileToClipboard
+    }
+
     private func showDrawingTools(image: NSImage, screen: NSScreen, rect: NSRect, url: URL) {
         let controller = AnnotationController()
         controller.onImageChanged = { [weak self] edited in
@@ -288,6 +301,8 @@ final class CaptureCoordinator: ObservableObject {
                 Clipboard.copy(image: edited, fileURL: url,
                                copyImage: self.state.copyImageToClipboard,
                                copyFile: self.state.copyFileToClipboard)
+                CapturePreview.update(image: edited, url: url,
+                                      copied: self.copiedToClipboard)
             } catch {
                 Notifier.error("Failed to save drawing: \(error.localizedDescription)")
             }
@@ -420,6 +435,19 @@ extension CaptureCoordinator: SelectionOverlayDelegate {
     func overlayDidComplete(screen: NSScreen, rect: NSRect) {
         overlay = nil
         handleSelection(screen: screen, rect: rect)
+    }
+
+    func overlayDidPickWindow(id: CGWindowID, screen: NSScreen, rect: NSRect) {
+        overlay = nil
+        switch pendingMode {
+        case .screenshot:
+            performScreenshot(screen: screen, rect: rect, windowID: id)
+        case .record, .scroll:
+            // These work on a screen region: use the visible part of the window.
+            let visible = rect.intersection(NSRect(origin: .zero, size: screen.frame.size))
+            guard !visible.isNull, visible.width >= 5, visible.height >= 5 else { return }
+            handleSelection(screen: screen, rect: visible.integral)
+        }
     }
 
     func overlayDidCancel() {
