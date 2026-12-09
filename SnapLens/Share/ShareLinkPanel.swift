@@ -11,7 +11,16 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
     private let linkField = NSTextField()
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
     private let openButton = NSButton(title: "Open", target: nil, action: nil)
+    private let markdownButton = NSButton(title: "Markdown", target: nil, action: nil)
+    private let removeButton = NSButton(title: "Remove from web", target: nil, action: nil)
+    private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
+    private let progressBar = NSProgressIndicator()
+    private let hostLabel = NSTextField(labelWithString: "")
     private var link: String?
+
+    /// Set by the coordinator.
+    var onRetry: (() -> Void)?
+    var onRemove: ((String) -> Void)?
 
     /// Shows the panel (reusing the open one) in the uploading state.
     @discardableResult
@@ -29,7 +38,7 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         let p = current ?? ShareLinkPanel()
         current = p
         p.setThumbnail(thumbnail)
-        p.setLink(link)
+        p.setLink(link, host: nil, canRemove: ShareUploader.canDelete(link))
         p.present()
     }
 
@@ -76,12 +85,36 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         openButton.target = self
         openButton.action = #selector(openClicked)
         openButton.bezelStyle = .rounded
+        markdownButton.target = self
+        markdownButton.action = #selector(markdownClicked)
+        markdownButton.bezelStyle = .rounded
+        markdownButton.toolTip = "Copy as Markdown image: ![](link)"
+        removeButton.target = self
+        removeButton.action = #selector(removeClicked)
+        removeButton.bezelStyle = .rounded
+        removeButton.contentTintColor = .systemRed
+        removeButton.toolTip = "Delete the image from the host"
+        retryButton.target = self
+        retryButton.action = #selector(retryClicked)
+        retryButton.bezelStyle = .rounded
 
-        let header = NSStackView(views: [status, spinner])
+        progressBar.style = .bar
+        progressBar.isIndeterminate = false
+        progressBar.minValue = 0
+        progressBar.maxValue = 1
+        progressBar.controlSize = .small
+        progressBar.translatesAutoresizingMaskIntoConstraints = false
+        progressBar.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        hostLabel.font = .systemFont(ofSize: 11)
+        hostLabel.textColor = .secondaryLabelColor
+
+        let header = NSStackView(views: [status, spinner, hostLabel])
         header.spacing = 6
         let buttons = NSStackView(views: [linkField, copyButton, openButton])
         buttons.spacing = 6
-        let right = NSStackView(views: [header, buttons])
+        let extras = NSStackView(views: [markdownButton, removeButton, retryButton])
+        extras.spacing = 6
+        let right = NSStackView(views: [header, progressBar, buttons, extras])
         right.orientation = .vertical
         right.alignment = .leading
         right.spacing = 8
@@ -112,27 +145,88 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         link = nil
         status.stringValue = "Uploading…"
         status.textColor = .labelColor
+        hostLabel.stringValue = ""
         spinner.isHidden = false
         spinner.startAnimation(nil)
+        progressBar.isHidden = false
+        progressBar.doubleValue = 0
         linkField.stringValue = ""
         linkField.placeholderString = "Link will appear here"
         copyButton.isEnabled = false
         openButton.isEnabled = false
+        markdownButton.isHidden = true
+        removeButton.isHidden = true
+        retryButton.isHidden = true
+        resize()
     }
 
-    private func setLink(_ link: String) {
+    /// Live progress from the upload that is furthest along.
+    func setProgress(host: String, fraction: Double) {
+        guard link == nil else { return }
+        status.stringValue = fraction >= 0.999 ? "Checking link…" : "Uploading \(Int(fraction * 100))%"
+        hostLabel.stringValue = "to \(host)"
+        progressBar.doubleValue = fraction
+    }
+
+    /// Short state while a saved link is being re-checked.
+    func setChecking() {
+        status.stringValue = "Checking saved link…"
+        hostLabel.stringValue = ""
+        progressBar.isHidden = true
+    }
+
+    private func setLink(_ link: String, host: String?, canRemove: Bool) {
         self.link = link
         status.stringValue = "Link copied"
         status.textColor = .labelColor
+        hostLabel.stringValue = host.map { "via \($0)" } ?? ""
         spinner.stopAnimation(nil)
         spinner.isHidden = true
+        progressBar.isHidden = true
         linkField.stringValue = link
         copyButton.title = "Copy"
         copyButton.isEnabled = true
         openButton.isEnabled = true
+        markdownButton.isHidden = false
+        markdownButton.title = "Markdown"
+        removeButton.isHidden = !canRemove
+        removeButton.isEnabled = true
+        removeButton.title = "Remove from web"
+        retryButton.isHidden = true
+        resize()
     }
 
-    func finish(link: String) { setLink(link) }
+    func finish(link: String, host: String? = nil, canRemove: Bool = false) {
+        setLink(link, host: host, canRemove: canRemove)
+    }
+
+    /// After "Remove from web" worked.
+    func removed() {
+        link = nil
+        status.stringValue = "Removed from the web"
+        status.textColor = .labelColor
+        hostLabel.stringValue = ""
+        linkField.stringValue = "The image was deleted from the host."
+        copyButton.isEnabled = false
+        openButton.isEnabled = false
+        markdownButton.isHidden = true
+        removeButton.isHidden = true
+        retryButton.isHidden = false
+        retryButton.title = "Share again"
+        resize()
+    }
+
+    func removeFailed(_ message: String) {
+        removeButton.isEnabled = true
+        removeButton.title = "Remove from web"
+        status.stringValue = message
+        status.textColor = .systemRed
+    }
+
+    private func resize() {
+        let size = panel.contentView?.fittingSize ?? panel.frame.size
+        panel.setContentSize(size)
+    }
 
     func updateThumbnail(_ image: NSImage) { imageView.image = image }
 
@@ -142,9 +236,17 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         status.textColor = .systemRed
         spinner.stopAnimation(nil)
         spinner.isHidden = true
-        linkField.stringValue = message
+        hostLabel.stringValue = ""
+        progressBar.isHidden = true
+        linkField.stringValue = message.components(separatedBy: "\n").first ?? message
+        linkField.toolTip = message          // full per-host details on hover
         copyButton.isEnabled = false
         openButton.isEnabled = false
+        markdownButton.isHidden = true
+        removeButton.isHidden = true
+        retryButton.isHidden = false
+        retryButton.title = "Retry"
+        resize()
     }
 
     private func present() {
@@ -174,6 +276,28 @@ final class ShareLinkPanel: NSObject, NSWindowDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             self?.copyButton.title = "Copy"
         }
+    }
+
+    @objc private func markdownClicked() {
+        guard let link = link else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("![screenshot](\(link))", forType: .string)
+        markdownButton.title = "Copied ✓"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.markdownButton.title = "Markdown"
+        }
+    }
+
+    @objc private func removeClicked() {
+        guard let link = link else { return }
+        removeButton.isEnabled = false
+        removeButton.title = "Removing…"
+        onRemove?(link)
+    }
+
+    @objc private func retryClicked() {
+        onRetry?()
     }
 
     @objc private func openClicked() {

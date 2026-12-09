@@ -30,6 +30,7 @@ final class CaptureCoordinator: ObservableObject {
         CapturePreview.actions = .init(
             open: { [weak self] in self?.openCapture($0) },
             copy: { [weak self] in self?.copyCapture($0) },
+            copyPath: { [weak self] in self?.copyPath($0) },
             share: { [weak self] in self?.shareCapture($0) },
             reveal: { [weak self] in self?.revealCapture($0) },
             trash: { [weak self] url in
@@ -104,6 +105,14 @@ final class CaptureCoordinator: ObservableObject {
         state.flash("Copied")
     }
 
+    /// Puts the file's full path on the clipboard as text.
+    func copyPath(_ url: URL) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(url.path, forType: .string)
+        state.flash("Path copied")
+    }
+
     func openCapture(_ url: URL) {
         NSWorkspace.shared.open(url)
     }
@@ -118,24 +127,45 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    /// Uploads the image (once) and puts its public link on the clipboard.
+    /// Uploads the image and puts its public link on the clipboard.
+    /// A saved link is reused only when the file has not changed since and the
+    /// link still opens; otherwise the image is uploaded again.
     func shareCapture(_ url: URL) {
         let key = url.path
-        let thumb = ThumbnailCache.shared.cached(for: url)
-        if let link = state.shareLinks[key] {
-            copyLink(link)
-            ShareLinkPanel.show(link: link, thumbnail: thumb)
-            return
-        }
         guard ShareUploader.canShare(url) else {
             Notifier.error("Only images can be shared as a link.")
             return
         }
-        guard !state.sharing.contains(key), confirmFirstShare() else { return }
+        guard !state.sharing.contains(key) else { return }
+        let thumb = ThumbnailCache.shared.cached(for: url)
+
+        if let link = state.shareLinks[key], !fileChangedSinceShare(url) {
+            state.sharing.insert(key)
+            let panel = ShareLinkPanel.showUploading(thumbnail: thumb)
+            panel.setChecking()
+            wirePanel(panel, url: url)
+            let proxy = state.proxySettings
+            Task { @MainActor [weak self] in
+                let alive = await ShareUploader.isAlive(link, proxy: proxy)
+                guard let self = self else { return }
+                self.state.sharing.remove(key)
+                if alive {
+                    self.copyLink(link)
+                    panel.finish(link: link, canRemove: ShareUploader.canDelete(link))
+                } else {
+                    self.state.shareLinks[key] = nil      // dead: upload again
+                    self.shareCapture(url)
+                }
+            }
+            return
+        }
+        state.shareLinks[key] = nil
+        guard confirmFirstShare() else { return }
 
         state.sharing.insert(key)
         state.flash("Uploading…")
         let panel = ShareLinkPanel.showUploading(thumbnail: thumb)
+        wirePanel(panel, url: url)
         if thumb == nil {
             Task { @MainActor in
                 if let t = await ThumbnailCache.shared.thumbnail(for: url) {
@@ -144,10 +174,14 @@ final class CaptureCoordinator: ObservableObject {
             }
         }
         let proxy = state.proxySettings
+        let options = state.shareOptions
+        let stamp = modificationDate(url)
         Task { [weak self] in
-            let result: Result<String, Error>
+            let result: Result<ShareResult, Error>
             do {
-                result = .success(try await ShareUploader.upload(fileURL: url, proxy: proxy))
+                result = .success(try await ShareUploader.upload(
+                    fileURL: url, proxy: proxy, options: options,
+                    progress: { host, fraction in panel.setProgress(host: host, fraction: fraction) }))
             } catch {
                 result = .failure(error)
             }
@@ -155,16 +189,62 @@ final class CaptureCoordinator: ObservableObject {
                 guard let self = self else { return }
                 self.state.sharing.remove(key)
                 switch result {
-                case .success(let link):
-                    self.state.shareLinks[key] = link
-                    self.copyLink(link)
-                    panel.finish(link: link)
+                case .success(let share):
+                    self.state.shareLinks[key] = share.link
+                    self.saveShareStamp(stamp, for: key)
+                    self.copyLink(share.link)
+                    panel.finish(link: share.link, host: share.host,
+                                 canRemove: share.deleteURL != nil)
                 case .failure(let error):
                     self.state.flash("Share failed")
                     panel.fail(error.localizedDescription)
                 }
             }
         }
+    }
+
+    private func wirePanel(_ panel: ShareLinkPanel, url: URL) {
+        panel.onRetry = { [weak self] in
+            self?.state.shareLinks[url.path] = nil
+            self?.shareCapture(url)
+        }
+        panel.onRemove = { [weak self, weak panel] link in
+            guard let self = self else { return }
+            let proxy = self.state.proxySettings
+            Task { @MainActor in
+                do {
+                    try await ShareUploader.deleteFromWeb(link, proxy: proxy)
+                    if self.state.shareLinks[url.path] == link {
+                        self.state.shareLinks[url.path] = nil
+                    }
+                    panel?.removed()
+                    self.state.flash("Removed from web")
+                } catch {
+                    panel?.removeFailed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    // File modification date at share time, so an edited image gets a new upload.
+    private static let shareStampsKey = "shareFileStamps"
+
+    private func modificationDate(_ url: URL) -> Double {
+        ((try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate?.timeIntervalSince1970) ?? 0
+    }
+
+    private func saveShareStamp(_ stamp: Double, for key: String) {
+        var all = UserDefaults.standard.dictionary(forKey: Self.shareStampsKey) as? [String: Double] ?? [:]
+        all[key] = stamp
+        UserDefaults.standard.set(all, forKey: Self.shareStampsKey)
+    }
+
+    private func fileChangedSinceShare(_ url: URL) -> Bool {
+        let all = UserDefaults.standard.dictionary(forKey: Self.shareStampsKey) as? [String: Double] ?? [:]
+        // No stamp (shared by an older version): treat as unchanged.
+        guard let saved = all[url.path] else { return false }
+        return abs(saved - modificationDate(url)) > 0.5
     }
 
     private func copyLink(_ link: String) {
@@ -180,7 +260,7 @@ final class CaptureCoordinator: ObservableObject {
         if UserDefaults.standard.bool(forKey: key) { return true }
         let alert = NSAlert()
         alert.messageText = "Share this image with a public link?"
-        alert.informativeText = "The image is uploaded to freeimage.host. Anyone with the link can see it, and it cannot be deleted later. You will not be asked again."
+        alert.informativeText = "The image is uploaded to a free image host (sxcu.net, pixhost.to or freeimage.host). Anyone with the link can see it, and it cannot be deleted later. You will not be asked again."
         alert.addButton(withTitle: "Share")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)

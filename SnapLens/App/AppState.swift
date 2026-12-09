@@ -55,6 +55,20 @@ final class AppState: ObservableObject {
         didSet { defaults.set(proxyPort, forKey: Keys.proxyPort) }
     }
 
+    @Published var shareProvider: String {
+        didSet { defaults.set(shareProvider, forKey: Keys.shareProvider) }
+    }
+    @Published var shareFallback: Bool {
+        didSet { defaults.set(shareFallback, forKey: Keys.shareFallback) }
+    }
+    @Published var imgbbKey: String {
+        didSet { defaults.set(imgbbKey, forKey: Keys.imgbbKey) }
+    }
+
+    var shareOptions: ShareOptions {
+        ShareOptions(provider: shareProvider, fallback: shareFallback, imgbbKey: imgbbKey)
+    }
+
     var proxySettings: ProxySettings {
         ProxySettings(mode: proxyMode, type: proxyType,
                       host: proxyHost.trimmingCharacters(in: .whitespaces),
@@ -76,6 +90,9 @@ final class AppState: ObservableObject {
         static let drawingTools = "showDrawingTools"
         static let shareLinks = "shareLinks"
         static let proxyMode = "proxyMode"
+        static let shareProvider = "shareProvider"
+        static let shareFallback = "shareFallback"
+        static let imgbbKey = "imgbbKey"
         static let proxyType = "proxyType"
         static let proxyHost = "proxyHost"
         static let proxyPort = "proxyPort"
@@ -93,8 +110,13 @@ final class AppState: ObservableObject {
         self.showCursor = d.object(forKey: Keys.cursor) as? Bool ?? true
         self.showDrawingTools = d.object(forKey: Keys.drawingTools) as? Bool ?? true
         self.autoDeleteDays = d.object(forKey: Keys.autoDeleteDays) as? Int ?? 30
-        self.shareLinks = d.dictionary(forKey: Keys.shareLinks) as? [String: String] ?? [:]
+        // Drop links from hosts that went dead so those images upload again.
+        self.shareLinks = (d.dictionary(forKey: Keys.shareLinks) as? [String: String] ?? [:])
+            .filter { !ShareUploader.isDeadLink($0.value) }
         self.proxyMode = d.string(forKey: Keys.proxyMode) ?? "system"
+        self.shareProvider = d.string(forKey: Keys.shareProvider) ?? "auto"
+        self.shareFallback = d.object(forKey: Keys.shareFallback) as? Bool ?? true
+        self.imgbbKey = d.string(forKey: Keys.imgbbKey) ?? ""
         self.proxyType = d.string(forKey: Keys.proxyType) ?? "http"
         self.proxyHost = d.string(forKey: Keys.proxyHost) ?? ""
         self.proxyPort = d.string(forKey: Keys.proxyPort) ?? ""

@@ -12,7 +12,7 @@ Created by **Hamed Pakdaman**.
 - **Scrolling Capture** — capture a long page by scrolling; frames are stitched into one image.
 - **Record Region** — record part of the screen to an MP4.
 - **Drawing tools** — pen, arrow, rectangle and text on top of a fresh screenshot, with undo.
-- **Share link** — upload an image to freeimage.host and copy a public link (only when you click Share).
+- **Share link** — upload an image and copy a public link (only when you click Share). Pick a host in Settings (sxcu.net, pixhost.to, pomf.lain.la, ImgBB with your own key, freeimage.host) or use Auto, which races hosts and keeps the first working link. Every link is checked before you get it; falls back to other hosts and to the other network path (proxy/direct). Live progress, Retry, Markdown copy and Remove from web (sxcu).
 - **Recent captures** — grid in the menu: click to copy, hover to share or show in Finder.
 - **Clipboard** — copy the image and/or the file reference after each capture.
 - **Auto cleanup** — move old captures to the Trash after 1 / 7 / 30 / 90 days.
@@ -55,7 +55,7 @@ SnapLens/
   Capture/    screenshot, scroll capture, recorder, storage
   Annotate/   drawing tools
   Overlay/    region selection overlay
-  Share/      freeimage.host upload + link panel
+  Share/      image upload (with fallback hosts) + link panel
   Hotkeys/    global shortcuts
   Views/      menu and settings UI
   Util/       helpers

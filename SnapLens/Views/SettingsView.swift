@@ -46,9 +46,20 @@ struct SettingsView: View {
             }
 
             Section("Share link") {
-                Text("Share uploads the image to freeimage.host and copies a public link. Only when you click Share.")
+                Text("Share uploads the image to a free image host and copies a public link. Only when you click Share.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Picker("Upload to", selection: $state.shareProvider) {
+                    Text("Auto (fastest working host)").tag("auto")
+                    ForEach(ShareUploader.providers, id: \.id) { p in
+                        Text(p.name).tag(p.id)
+                    }
+                }
+                if state.shareProvider != "auto" {
+                    Toggle("If it fails, try other hosts", isOn: $state.shareFallback)
+                }
+                SecureField("ImgBB API key (optional)", text: $state.imgbbKey,
+                            prompt: Text("free key from api.imgbb.com"))
                 Picker("Proxy for uploads", selection: $state.proxyMode) {
                     Text("System setting").tag("system")
                     Text("No proxy").tag("none")

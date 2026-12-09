@@ -231,6 +231,7 @@ private struct CaptureTile: View {
         .contextMenu {
             Button("Open") { coordinator.openCapture(url) }
             Button("Copy") { coordinator.copyCapture(url) }
+            Button("Copy Path") { coordinator.copyPath(url) }
             if isImage {
                 Button(isShared ? "Copy Share Link" : "Share Link") { coordinator.shareCapture(url) }
             }

@@ -14,6 +14,7 @@ final class CapturePreview {
     struct Actions {
         var open: (URL) -> Void
         var copy: (URL) -> Void
+        var copyPath: (URL) -> Void
         var share: (URL) -> Void
         var reveal: (URL) -> Void
         var trash: (URL) -> Void
@@ -86,6 +87,10 @@ final class CapturePreview {
                 actions.copy(url)
                 self.view.flash(copied: true, refreshed: true)
                 self.scheduleHide()
+            case .copyPath:
+                actions.copyPath(url)
+                self.view.flash(copied: true, refreshed: true, message: "✓ Path copied")
+                self.scheduleHide()
             case .share:
                 actions.share(url)
             case .reveal:
@@ -135,7 +140,7 @@ final class CapturePreview {
 /// Thumbnail + "Copied to clipboard" badge. Acts as a drag source for the file.
 /// The picture is drawn with plain CALayers (not NSImageView) so the refresh
 /// bounce can scale from its center.
-enum PreviewAction { case open, copy, share, reveal, trash }
+enum PreviewAction { case open, copy, copyPath, share, reveal, trash }
 
 private final class PreviewView: NSView, NSDraggingSource {
     static let size = NSSize(width: 220, height: 170)
@@ -194,6 +199,7 @@ private final class PreviewView: NSView, NSDraggingSource {
         buttonBar.spacing = 6
         buttonBar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         for (symbol, tip, kind) in [("doc.on.doc", "Copy", PreviewAction.copy),
+                                    ("doc.on.clipboard", "Copy path", .copyPath),
                                     ("link", "Share link", .share),
                                     ("folder", "Show in Finder", .reveal),
                                     ("trash", "Move to Trash", .trash)] {
@@ -244,6 +250,7 @@ private final class PreviewView: NSView, NSDraggingSource {
         }
         item("Open", .open)
         item("Copy", .copy)
+        item("Copy Path", .copyPath)
         item("Share Link", .share)
         item("Show in Finder", .reveal)
         menu.addItem(.separator())
@@ -316,9 +323,10 @@ private final class PreviewView: NSView, NSDraggingSource {
 
     /// First show: soft flash. Refresh (after drawing): bounce + bright white
     /// flash + green glow + "Clipboard updated", so the change is clear.
-    func flash(copied: Bool, refreshed: Bool = false) {
-        let text: String
-        if !copied { text = refreshed ? "✓ Saved again" : "✓ Saved" }
+    func flash(copied: Bool, refreshed: Bool = false, message: String? = nil) {
+        var text: String
+        if let message = message { text = message }
+        else if !copied { text = refreshed ? "✓ Saved again" : "✓ Saved" }
         else { text = refreshed ? "✓ Clipboard updated" : "✓ Copied to clipboard" }
         badge.stringValue = text
         badgeBox.layer?.backgroundColor = (copied ? NSColor.systemGreen : NSColor.systemBlue).cgColor
