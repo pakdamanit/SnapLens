@@ -36,6 +36,7 @@ final class CapturePreview {
         preview.view.setImage(image)
         preview.place(on: screen ?? NSScreen.main)
         preview.panel.orderFrontRegardless()
+        preview.view.setHovering(preview.panel.frame.contains(NSEvent.mouseLocation))
         preview.view.flash(copied: copied)
         preview.scheduleHide()
     }
@@ -49,6 +50,7 @@ final class CapturePreview {
         }
         preview.view.setImage(image)
         preview.panel.orderFrontRegardless()
+        preview.view.setHovering(preview.panel.frame.contains(NSEvent.mouseLocation))
         preview.view.flash(copied: copied, refreshed: true)
         preview.scheduleHide()
     }
@@ -92,13 +94,9 @@ final class CapturePreview {
                 actions.copyPath(url)
                 self.view.flash(copied: true, refreshed: true, message: "✓ Path copied")
                 self.scheduleHide()
-            case .saveDocuments, .saveDownloads:
-                let docs = kind == .saveDocuments
-                if actions.saveTo(url, docs ? .documentDirectory : .downloadsDirectory) {
-                    self.view.flash(copied: true, refreshed: true,
-                                    message: docs ? "✓ Saved to Documents" : "✓ Saved to Downloads")
-                }
-                self.scheduleHide()
+            case .save(let directory):
+                _ = actions.saveTo(url, directory)
+                self.close()
             case .share:
                 actions.share(url)
             case .reveal:
@@ -124,20 +122,32 @@ final class CapturePreview {
     private func scheduleHide() {
         hideWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self, !self.view.isHovering else { return }
-            self.close()
+            guard let self = self else { return }
+            // Tracking events can be missed when the panel appears under the pointer.
+            if self.panel.frame.contains(NSEvent.mouseLocation) {
+                self.view.setHovering(true)
+                self.scheduleHide()
+                return
+            }
+            self.close(automatic: true)
         }
         hideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.visibleSeconds, execute: work)
     }
 
-    private func close() {
+    private func close(automatic: Bool = false) {
         hideWork?.cancel()
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.2
             panel.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self = self else { return }
+            if automatic && self.panel.frame.contains(NSEvent.mouseLocation) {
+                self.panel.alphaValue = 1
+                self.view.setHovering(true)
+                self.scheduleHide()
+                return
+            }
             self.panel.orderOut(nil)
             self.panel.alphaValue = 1
             if CapturePreview.current === self { CapturePreview.current = nil }
@@ -148,21 +158,21 @@ final class CapturePreview {
 /// Thumbnail + "Copied to clipboard" badge. Acts as a drag source for the file.
 /// The picture is drawn with plain CALayers (not NSImageView) so the refresh
 /// bounce can scale from its center.
-enum PreviewAction { case open, copy, copyPath, saveDocuments, saveDownloads, share, reveal, trash }
+enum PreviewAction { case open, copy, copyPath, save(FileManager.SearchPathDirectory), share, reveal, trash }
 
 private final class PreviewView: NSView, NSDraggingSource {
     static let size = NSSize(width: 220, height: 170)
 
     var onAction: ((PreviewAction) -> Void)?
     /// Hover buttons over the picture, like the menu's Recent captures grid.
-    private let buttonBar = NSStackView()
+    private var actionButtons: [PreviewButton] = []
     private let buttonBarBack = NSView()
 
     var url: URL?
     var onClick: (() -> Void)?
     var onDragEnded: (() -> Void)?
     var onHoverChanged: ((Bool) -> Void)?
-    private(set) var isHovering = false
+    private var isHovering = false
 
     private var image: NSImage?
     private let imageLayer = CALayer()     // the picture
@@ -203,17 +213,17 @@ private final class PreviewView: NSView, NSDraggingSource {
         buttonBarBack.wantsLayer = true
         buttonBarBack.layer?.cornerRadius = 15
         buttonBarBack.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
-        buttonBar.orientation = .horizontal
-        buttonBar.spacing = 6
-        buttonBar.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 6)
         for (symbol, tip, kind) in [("doc.on.doc", "Copy", PreviewAction.copy),
+                                    ("square.and.arrow.down", "Save to Documents", .save(.documentDirectory)),
+                                    ("photo", "Save to Pictures", .save(.picturesDirectory)),
                                     ("doc.on.clipboard", "Copy path", .copyPath),
                                     ("link", "Share link", .share),
                                     ("folder", "Show in Finder", .reveal),
                                     ("trash", "Move to Trash", .trash)] {
-            buttonBar.addArrangedSubview(makeButton(symbol, tip, kind))
+            let button = makeButton(symbol, tip, kind)
+            actionButtons.append(button)
+            buttonBarBack.addSubview(button)
         }
-        buttonBarBack.addSubview(buttonBar)
         buttonBarBack.alphaValue = 0
         addSubview(buttonBarBack)
 
@@ -224,7 +234,7 @@ private final class PreviewView: NSView, NSDraggingSource {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func makeButton(_ symbol: String, _ tip: String, _ kind: PreviewAction) -> NSButton {
+    private func makeButton(_ symbol: String, _ tip: String, _ kind: PreviewAction) -> PreviewButton {
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)?
             .withSymbolConfiguration(config)
@@ -237,9 +247,6 @@ private final class PreviewView: NSView, NSDraggingSource {
         button.wantsLayer = true
         button.layer?.cornerRadius = 11
         button.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: 22).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 22).isActive = true
         return button
     }
 
@@ -256,11 +263,13 @@ private final class PreviewView: NSView, NSDraggingSource {
             i.representedObject = kind
             menu.addItem(i)
         }
+        item("Save to Documents", .save(.documentDirectory))
+        item("Save to Pictures", .save(.picturesDirectory))
+        menu.addItem(.separator())
         item("Open", .open)
         item("Copy", .copy)
         item("Copy Path", .copyPath)
-        item("Save to Documents", .saveDocuments)
-        item("Save to Downloads", .saveDownloads)
+        item("Save to Downloads", .save(.downloadsDirectory))
         item("Share Link", .share)
         item("Show in Finder", .reveal)
         menu.addItem(.separator())
@@ -309,6 +318,17 @@ private final class PreviewView: NSView, NSDraggingSource {
             w = max(size.width * s, 60)
             h = max(size.height * s, 40)
         }
+        // Wrap narrow previews. The aspect-fit image can use a padded frame
+        // when a very small capture leaves too little room for the controls.
+        let side: CGFloat = 22
+        let pitch: CGFloat = side + 6
+        let count = actionButtons.count
+        let columns = w >= CGFloat(count) * pitch + 16 ? count : (h >= 100 && w < 128 ? 3 : 4)
+        let rows = (count + columns - 1) / columns
+        let barWidth = CGFloat(columns) * pitch + 4
+        let barHeight = CGFloat(rows) * pitch + 2
+        w = max(w, barWidth + 12)
+        h = max(h, barHeight + 12)
         imageFrame = NSRect(x: bounds.width - w - 4, y: badgeHeight + gap, width: w, height: h)
 
         CATransaction.begin()
@@ -318,11 +338,17 @@ private final class PreviewView: NSView, NSDraggingSource {
         flashLayer.frame = imageLayer.bounds
         CATransaction.commit()
 
-        let barSize = buttonBar.fittingSize
-        buttonBarBack.frame = NSRect(x: imageFrame.maxX - barSize.width - 6,
-                                     y: imageFrame.maxY - barSize.height - 6,
-                                     width: barSize.width, height: barSize.height)
-        buttonBar.frame = buttonBarBack.bounds
+        buttonBarBack.frame = NSRect(x: imageFrame.maxX - barWidth - 6,
+                                     y: imageFrame.maxY - barHeight - 6,
+                                     width: barWidth, height: barHeight)
+        for (index, button) in actionButtons.enumerated() {
+            let row = index / columns
+            let rowCount = min(columns, count - row * columns)
+            let inset = (barWidth - CGFloat(rowCount) * pitch + 6) / 2
+            button.frame = NSRect(x: inset + CGFloat(index % columns) * pitch,
+                                  y: barHeight - 4 - side - CGFloat(row) * pitch,
+                                  width: side, height: side)
+        }
 
         badge.sizeToFit()
         let bw = badge.frame.width + 20
@@ -389,15 +415,18 @@ private final class PreviewView: NSView, NSDraggingSource {
     // MARK: Hover
 
     override func mouseEntered(with event: NSEvent) {
-        isHovering = true
-        onHoverChanged?(true)
-        setButtonsVisible(true)
+        setHovering(true)
     }
 
     override func mouseExited(with event: NSEvent) {
-        isHovering = false
-        onHoverChanged?(false)
-        setButtonsVisible(false)
+        setHovering(false)
+    }
+
+    func setHovering(_ hovering: Bool) {
+        guard isHovering != hovering else { return }
+        isHovering = hovering
+        onHoverChanged?(hovering)
+        setButtonsVisible(hovering)
     }
 
     private func setButtonsVisible(_ visible: Bool) {

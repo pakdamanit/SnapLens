@@ -6,104 +6,100 @@ struct MenuView: View {
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("SnapLens").font(.headline)
-                Text("v\(appVersion)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 13) {
+            HStack(spacing: 7) {
+                Image("MenuBarLogo").renderingMode(.template).resizable()
+                    .frame(width: 19, height: 19).foregroundStyle(.blue)
+                Text("SnapLens").font(.system(size: 16, weight: .bold, design: .rounded))
                 Spacer()
+                Button { NSWorkspace.shared.open(state.saveFolder) } label: {
+                    Label("Captures", systemImage: "folder")
+                        .padding(.horizontal, 10).frame(height: 27)
+                        .background(.primary.opacity(0.065), in: Capsule())
+                }
+                .help("Open Captures Folder")
+            }
+
+            Button { closeMenuThen { coordinator.startScreenshot() } } label: {
+                ZStack(alignment: .leading) {
+                    CaptureLandscape()
+                    VStack(alignment: .leading, spacing: 9) {
+                        Image(systemName: "camera.viewfinder").font(.system(size: 24))
+                        Text("Capture Region").font(.system(size: 21, weight: .bold, design: .rounded))
+                        Text("⌘⇧1").padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.white.opacity(0.18), in: Capsule())
+                    }.foregroundStyle(.white).padding(.leading, 17)
+                }
+                .frame(height: 116)
+                .clipShape(RoundedRectangle(cornerRadius: 18))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CaptureButtonStyle())
+
+            HStack(spacing: 9) {
+                Button { closeMenuThen { coordinator.toggleScrollCapture() } } label: {
+                    actionTile("Scrolling", "arrow.up.and.down.text.horizontal", "⌘⇧9", .indigo)
+                }
+                .help("Capture Scrolling Region")
                 if state.isRecording {
-                    Label(durationText(state.recordingDuration),
-                          systemImage: "record.circle.fill")
-                        .foregroundStyle(.red)
-                        .font(.caption)
+                    // Stopping from the popover can interrupt recorder finalization.
+                    actionTile(durationText(state.recordingDuration), "record.circle.fill", "Stop ⌘⇧7", .red)
+                } else {
+                    Button { closeMenuThen { coordinator.toggleRecording() } } label: {
+                        actionTile("Record", "video.fill", "⌘⇧7", .pink)
+                    }
+                    .help("Record Region")
+                }
+            }.buttonStyle(CaptureButtonStyle())
+
+            HStack {
+                Text("Recent captures").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if let message = state.menuMessage {
+                    Text(message).foregroundStyle(.tint).lineLimit(1)
                 }
             }
-
-            Divider()
-
-            menuButton("Capture Region",
-                       systemImage: "camera.viewfinder",
-                       shortcut: "⌘⇧1") {
-                closeMenuThen { coordinator.startScreenshot() }
-            }
-
-            menuButton("Capture Scrolling Region",
-                       systemImage: "arrow.up.and.down.text.horizontal",
-                       shortcut: "⌘⇧9") {
-                closeMenuThen { coordinator.toggleScrollCapture() }
-            }
-
-            if state.isRecording {
-                // No Stop button — stopping from the menu is unreliable (the
-                // popover dismissal races the recorder finalize and corrupts the
-                // file). Stop with the hotkey instead.
-                HStack {
-                    Label("Recording…", systemImage: "record.circle.fill")
-                        .foregroundStyle(.red)
-                    Spacer()
-                    Text("Press ⌘⇧2 to stop")
-                        .foregroundStyle(.secondary)
-                        .font(.caption.monospaced())
-                }
-                .padding(.vertical, 4)
+            if state.recentCaptures.isEmpty {
+                Label("Your captures will appear here", systemImage: "photo.on.rectangle")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 65)
+                    .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
             } else {
-                menuButton("Record Region",
-                           systemImage: "video.fill",
-                           shortcut: "⌘⇧2") {
-                    closeMenuThen { coordinator.toggleRecording() }
-                }
-            }
-
-            if !state.recentCaptures.isEmpty {
-                Divider()
-                HStack {
-                    Text("Recent").font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if let message = state.menuMessage {
-                        Text(message).font(.caption).foregroundStyle(.tint)
-                    }
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 6), count: 3),
-                          spacing: 6) {
-                    ForEach(state.recentCaptures, id: \.self) { url in
-                        CaptureTile(url: url)
-                    }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(104), spacing: 8), count: 3), spacing: 8) {
+                    ForEach(state.recentCaptures, id: \.self) { CaptureTile(url: $0) }
                 }
             }
 
             Divider()
-
-            menuButton("Open Captures Folder",
-                       systemImage: "folder",
-                       shortcut: nil) {
-                NSWorkspace.shared.open(state.saveFolder)
-            }
-
-            menuButton("Settings…",
-                       systemImage: "gearshape",
-                       shortcut: nil) {
-                openSettings()
-            }
-
-            menuButton("About SnapLens",
-                       systemImage: "info.circle",
-                       shortcut: nil) {
-                closeMenuThen { showAbout() }
-            }
-
-            Divider()
-
-            menuButton("Quit SnapLens",
-                       systemImage: "power",
-                       shortcut: "⌘Q") {
-                NSApp.terminate(nil)
-            }
+            HStack {
+                Button { openSettings() } label: { Label("Settings", systemImage: "gearshape.fill") }
+                Spacer()
+                Button { closeMenuThen { showAbout() } } label: { Label("About", systemImage: "info.circle") }
+                    .help("SnapLens v\(appVersion)")
+                Spacer()
+                Button { NSApp.terminate(nil) } label: { Label("Quit", systemImage: "power") }
+                    .help("Quit SnapLens (⌘Q)")
+            }.foregroundStyle(.secondary)
         }
-        .padding(12)
-        .frame(width: 288)
+        .font(.system(size: 12, weight: .medium, design: .rounded))
+        .buttonStyle(.plain)
+        .padding(16)
+        .frame(width: 360)
         .onAppear { state.refreshRecent() }
+    }
+
+    private func actionTile(_ title: String, _ symbol: String, _ keys: String, _ color: Color) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(color).frame(width: 32, height: 32)
+                .background(color.opacity(0.13), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 14, weight: .semibold, design: .rounded))
+                Text(keys).foregroundStyle(.secondary).font(.caption)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(11).background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+        .contentShape(Rectangle())
     }
 
     /// Closes the menu bar popup first, then runs `work`. Without this the
@@ -114,29 +110,6 @@ struct MenuView: View {
             window.close()
         }
         DispatchQueue.main.async(execute: work)
-    }
-
-    @ViewBuilder
-    private func menuButton(_ title: String,
-                            systemImage: String,
-                            shortcut: String?,
-                            tint: Color? = nil,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Label(title, systemImage: systemImage)
-                    .foregroundStyle(tint ?? .primary)
-                Spacer()
-                if let shortcut = shortcut {
-                    Text(shortcut)
-                        .foregroundStyle(.secondary)
-                        .font(.caption.monospaced())
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 4)
     }
 
     /// Standard macOS About panel with a short credit to the author.
@@ -192,7 +165,7 @@ private struct CaptureTile: View {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 84, height: 58)
+                    .frame(width: 104, height: 66)
             } else if !isImage {
                 Image(systemName: "film").font(.title2).foregroundStyle(.secondary)
             }
@@ -221,18 +194,20 @@ private struct CaptureTile: View {
                     .padding(3)
             }
         }
-        .frame(width: 84, height: 58)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
+        .frame(width: 104, height: 66)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.15)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture { coordinator.copyCapture(url) }
         .help(url.lastPathComponent)
         .contextMenu {
+            Button("Save to Documents") { coordinator.saveCopy(url, to: .documentDirectory) }
+            Button("Save to Pictures") { coordinator.saveCopy(url, to: .picturesDirectory) }
+            Divider()
             Button("Open") { coordinator.openCapture(url) }
             Button("Copy") { coordinator.copyCapture(url) }
             Button("Copy Path") { coordinator.copyPath(url) }
-            Button("Save to Documents") { coordinator.saveCopy(url, to: .documentDirectory) }
             Button("Save to Downloads") { coordinator.saveCopy(url, to: .downloadsDirectory) }
             if isImage {
                 Button(isShared ? "Copy Share Link" : "Share Link") { coordinator.shareCapture(url) }
@@ -260,5 +235,53 @@ private struct CaptureTile: View {
         }
         .buttonStyle(.plain)
         .help(tip)
+    }
+}
+
+private struct CaptureButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.76 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+    }
+}
+
+private struct CaptureLandscape: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let center = CGPoint(x: w - 66, y: 51)
+            for radius: CGFloat in [62, 45, 28] {
+                let circle = CGRect(x: center.x - radius, y: center.y - radius,
+                                    width: 2 * radius, height: 2 * radius)
+                context.fill(Path(ellipseIn: circle), with: .color(.white.opacity(radius == 28 ? 0.94 : 0.11)))
+            }
+            for (index, color) in [0x6896EF, 0x4065D3, 0x233E9F].enumerated() {
+                let y = h - 23 + CGFloat(index) * 12
+                var ridge = Path()
+                ridge.move(to: CGPoint(x: 0, y: h))
+                ridge.addLine(to: CGPoint(x: 0, y: y))
+                ridge.addLine(to: CGPoint(x: 162, y: y - 2))
+                let peak = w - CGFloat([83, 24, 115][index])
+                ridge.addLine(to: CGPoint(x: peak, y: y - 40))
+                ridge.addLine(to: CGPoint(x: w, y: y - 17))
+                ridge.addLine(to: CGPoint(x: w, y: h))
+                ridge.closeSubpath()
+                context.fill(ridge, with: .color(Color(red: Double(color >> 16)/255,
+                    green: Double(color >> 8 & 255)/255, blue: Double(color & 255)/255)))
+            }
+            for x: CGFloat in [-1, 1] {
+                for y: CGFloat in [-1, 1] {
+                    var corner = Path()
+                    corner.move(to: CGPoint(x: center.x + 25*x, y: 58 + 38*y))
+                    corner.addLine(to: CGPoint(x: center.x + 38*x, y: 58 + 38*y))
+                    corner.addLine(to: CGPoint(x: center.x + 38*x, y: 58 + 25*y))
+                    context.stroke(corner, with: .color(.white), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                }
+            }
+        }
+        .background(LinearGradient(colors: [Color(red: 0.12, green: 0.19, blue: 0.63),
+                                           Color(red: 0.22, green: 0.48, blue: 0.96), .cyan],
+                                   startPoint: .leading, endPoint: .trailing))
     }
 }

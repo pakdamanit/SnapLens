@@ -2,6 +2,7 @@ import AppKit
 
 final class SelectionOverlayView: NSView {
     var hostScreen: NSScreen?
+    var frozenImage: NSImage?
     var onComplete: ((NSRect) -> Void)?
     var onCancel: (() -> Void)?
     var onToggleWindowMode: (() -> Void)?
@@ -125,8 +126,10 @@ final class SelectionOverlayView: NSView {
             return
         }
 
+        frozenImage?.draw(in: bounds, from: .zero, operation: .copy, fraction: 1,
+                          respectFlipped: true, hints: nil)
         guard dragging else {
-            bounds.fill()
+            bounds.fill(using: .sourceOver)
             if let p = cursor { drawCursorPosition(p) }
             return
         }
@@ -140,7 +143,7 @@ final class SelectionOverlayView: NSView {
         let bottom = NSRect(x: 0, y: r.maxY, width: bounds.width, height: bounds.height - r.maxY)
         let left = NSRect(x: 0, y: r.minY, width: r.minX, height: r.height)
         let right = NSRect(x: r.maxX, y: r.minY, width: bounds.width - r.maxX, height: r.height)
-        for rect in [top, bottom, left, right] { rect.fill() }
+        for rect in [top, bottom, left, right] { rect.fill(using: .sourceOver) }
 
         // Border
         borderColor.setStroke()

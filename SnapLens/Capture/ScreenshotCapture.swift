@@ -10,19 +10,45 @@ import ScreenCaptureKit
 /// via the content filter, so the gray dim never bakes into the image — no
 /// timing hack, no waiting for the compositor.
 enum ScreenshotCapture {
-    static func capture(screen: NSScreen, rect: NSRect) async -> NSImage? {
-        guard let displayID = screen.displayID,
-              let (filter, config) = await makeFilter(displayID: displayID, rect: rect,
-                                                      scale: screen.backingScaleFactor) else {
-            return nil
+    struct FrozenFrame {
+        let pixels: CGImage
+        let size: CGSize
+
+        func crop(_ rect: CGRect) -> NSImage? {
+            let region = rect.intersection(CGRect(origin: .zero, size: size))
+            guard !region.isEmpty else { return nil }
+            let pixelRect = region.applying(CGAffineTransform(
+                scaleX: CGFloat(pixels.width) / size.width,
+                y: CGFloat(pixels.height) / size.height))
+            guard let cropped = pixels.cropping(to: pixelRect) else { return nil }
+            return NSImage(cgImage: cropped, size: region.size)
         }
-        do {
-            let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter,
-                                                                     configuration: config)
-            return NSImage(cgImage: cgImage,
-                           size: NSSize(width: rect.width, height: rect.height))
-        } catch {
-            return nil
+    }
+
+    /// Take all frames before activating SnapLens, while transient UI is still visible.
+    @MainActor
+    static func freeze(_ screens: [NSScreen]) async -> [CGDirectDisplayID: FrozenFrame]? {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(
+            false, onScreenWindowsOnly: true) else { return nil }
+        return await withTaskGroup(of: (CGDirectDisplayID, FrozenFrame)?.self) { group in
+            for screen in screens {
+                let size = screen.frame.size
+                guard let id = screen.displayID,
+                      let (filter, config) = makeFilter(content: content, displayID: id,
+                          rect: CGRect(origin: .zero, size: size), scale: screen.backingScaleFactor)
+                else { return nil }
+                group.addTask {
+                    guard let pixels = try? await SCScreenshotManager.captureImage(
+                        contentFilter: filter, configuration: config) else { return nil }
+                    return (id, FrozenFrame(pixels: pixels, size: size))
+                }
+            }
+            var frames: [CGDirectDisplayID: FrozenFrame] = [:]
+            for await result in group {
+                guard let (id, frame) = result else { return nil }
+                frames[id] = frame
+            }
+            return frames
         }
     }
 
@@ -58,8 +84,13 @@ enum ScreenshotCapture {
     static func makeFilter(displayID: CGDirectDisplayID, rect: NSRect,
                            scale: CGFloat) async -> (SCContentFilter, SCStreamConfiguration)? {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(
-            false, onScreenWindowsOnly: true),
-              let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            false, onScreenWindowsOnly: true) else { return nil }
+        return makeFilter(content: content, displayID: displayID, rect: rect, scale: scale)
+    }
+
+    private static func makeFilter(content: SCShareableContent, displayID: CGDirectDisplayID,
+                                   rect: NSRect, scale: CGFloat) -> (SCContentFilter, SCStreamConfiguration)? {
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             return nil
         }
 

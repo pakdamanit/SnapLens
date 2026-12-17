@@ -22,6 +22,8 @@ final class SelectionOverlayController {
     private var pickable: [PickableWindow] = []
     private var hovered: PickableWindow?
 
+    var frozenFrames: [CGDirectDisplayID: ScreenshotCapture.FrozenFrame] = [:]
+
     func show() {
         guard !isShown else { return }
         isShown = true
@@ -50,6 +52,9 @@ final class SelectionOverlayController {
 
             let view = SelectionOverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
             view.hostScreen = screen
+            if let id = screen.displayID, let frame = frozenFrames[id] {
+                view.frozenImage = NSImage(cgImage: frame.pixels, size: frame.size)
+            }
             view.onComplete = { [weak self] rect in
                 self?.complete(screen: screen, rect: rect)
             }

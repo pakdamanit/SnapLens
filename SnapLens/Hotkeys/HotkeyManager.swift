@@ -45,7 +45,7 @@ final class HotkeyManager {
                             GetApplicationEventTarget(), 0, &screenshotRef)
 
         let recID = EventHotKeyID(signature: signature, id: ActionID.recordToggle.rawValue)
-        RegisterEventHotKey(UInt32(kVK_ANSI_2), modifiers, recID,
+        RegisterEventHotKey(UInt32(kVK_ANSI_7), modifiers, recID,
                             GetApplicationEventTarget(), 0, &recordRef)
 
         let scrollID = EventHotKeyID(signature: signature, id: ActionID.scrollToggle.rawValue)

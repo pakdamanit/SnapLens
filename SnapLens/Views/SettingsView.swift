@@ -81,7 +81,7 @@ struct SettingsView: View {
 
             Section("Global shortcuts") {
                 row("Capture region", shortcut: "⌘⇧1")
-                row("Record / stop recording", shortcut: "⌘⇧2")
+                row("Record / stop recording", shortcut: "⌘⇧7")
                 row("Scrolling capture / finish", shortcut: "⌘⇧9")
             }
 

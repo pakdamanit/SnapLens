@@ -27,18 +27,28 @@ final class CaptureCoordinator: ObservableObject {
 
     init(state: AppState) {
         self.state = state
+        // Any action picked from the corner preview means "done editing":
+        // close the drawing tools first (marks already drawn are kept, since
+        // every stroke is saved right away), then run the action.
+        func done(_ run: @escaping (CaptureCoordinator, URL) -> Void) -> (URL) -> Void {
+            return { [weak self] url in
+                guard let self = self else { return }
+                self.annotator?.close(returnFocus: true)
+                run(self, url)
+            }
+        }
         CapturePreview.actions = .init(
-            open: { [weak self] in self?.openCapture($0) },
-            copy: { [weak self] in self?.copyCapture($0) },
-            copyPath: { [weak self] in self?.copyPath($0) },
-            saveTo: { [weak self] in self?.saveCopy($0, to: $1) != nil },
-            share: { [weak self] in self?.shareCapture($0) },
-            reveal: { [weak self] in self?.revealCapture($0) },
-            trash: { [weak self] url in
-                // Close the drawing tools first so they can't re-save the file.
-                self?.annotator?.close()
-                self?.trashCapture(url)
-            })
+            open: done { $0.openCapture($1) },
+            copy: done { $0.copyCapture($1) },
+            copyPath: done { $0.copyPath($1) },
+            saveTo: { [weak self] url, dir in
+                guard let self = self else { return false }
+                self.annotator?.close(returnFocus: true)
+                return self.saveCopy(url, to: dir) != nil
+            },
+            share: done { $0.shareCapture($1) },
+            reveal: done { $0.revealCapture($1) },
+            trash: done { $0.trashCapture($1) })
     }
 
     func start() {
@@ -114,7 +124,7 @@ final class CaptureCoordinator: ObservableObject {
         state.flash("Path copied")
     }
 
-    /// Copies the capture into ~/Documents or ~/Downloads (handy for email
+    /// Copies the capture into ~/Documents, ~/Pictures, or ~/Downloads (handy for email
     /// attachments). Keeps the name; adds "-2", "-3"… if it already exists.
     /// Returns the new file, or nil on failure.
     @discardableResult
@@ -312,6 +322,23 @@ final class CaptureCoordinator: ObservableObject {
         controller.delegate = self
         pendingMode = mode
         overlay = controller
+        if mode == .screenshot {
+            Task { @MainActor [weak self] in
+                Permissions.requestScreenCapture()
+                let screens = NSScreen.screens
+                let frames = await ScreenshotCapture.freeze(screens)
+                guard let self, self.overlay === controller else { return }
+                guard let frames, screens == NSScreen.screens else {
+                    self.overlay = nil
+                    self.reportScreenshotFailure()
+                    return
+                }
+                controller.frozenFrames = frames
+                controller.show()
+                Timing.mark("frozen overlay windows ordered front")
+            }
+            return
+        }
         controller.show()
         Timing.mark("overlay windows ordered front")
         // Permission check talks to a system service and can be slow, so it
@@ -324,7 +351,12 @@ final class CaptureCoordinator: ObservableObject {
     private func handleSelection(screen: NSScreen, rect: NSRect) {
         switch pendingMode {
         case .screenshot:
-            performScreenshot(screen: screen, rect: rect)
+            guard let id = screen.displayID, let frame = overlay?.frozenFrames[id],
+                  let image = frame.crop(rect) else {
+                reportScreenshotFailure()
+                return
+            }
+            saveScreenshot(image, screen: screen, rect: rect)
         case .record:
             confirmThenStartVideo(screen: screen, rect: rect)
         case .scroll:
@@ -348,22 +380,20 @@ final class CaptureCoordinator: ObservableObject {
 
     // MARK: - Screenshot
 
-    private func performScreenshot(screen: NSScreen, rect: NSRect, windowID: CGWindowID? = nil) {
+    private func reportScreenshotFailure() {
+        if !Permissions.hasScreenCapture {
+            Notifier.error("Grant Screen Recording access to SnapLens in System Settings.")
+            Permissions.openScreenCaptureSettings()
+        } else {
+            Notifier.error("Could not capture the screen.")
+        }
+    }
+
+    private func performScreenshot(screen: NSScreen, rect: NSRect, windowID: CGWindowID) {
         Task { @MainActor [weak self] in
-            guard let self = self else { return }
-            let captured: NSImage?
-            if let windowID = windowID {
-                captured = await ScreenshotCapture.captureWindow(id: windowID)
-            } else {
-                captured = await ScreenshotCapture.capture(screen: screen, rect: rect)
-            }
-            guard let image = captured else {
-                if !Permissions.hasScreenCapture {
-                    Notifier.error("Grant Screen Recording access to SnapLens in System Settings.")
-                    Permissions.openScreenCaptureSettings()
-                } else {
-                    Notifier.error("Could not capture the screen.")
-                }
+            guard let self else { return }
+            guard let image = await ScreenshotCapture.captureWindow(id: windowID) else {
+                self.reportScreenshotFailure()
                 return
             }
             self.saveScreenshot(image, screen: screen, rect: rect)
@@ -507,7 +537,7 @@ final class CaptureCoordinator: ObservableObject {
                     self.state.isRecording = true
                     self.state.recordingDuration = 0
                     self.startDurationTimer()
-                    Notifier.notify(title: "Recording started", body: "Press ⌘⇧2 to stop.")
+                    Notifier.notify(title: "Recording started", body: "Press ⌘⇧7 to stop.")
                 }
             } catch {
                 await MainActor.run {
@@ -559,7 +589,7 @@ final class CaptureCoordinator: ObservableObject {
 
 extension CaptureCoordinator: SelectionOverlayDelegate {
     func overlayDidComplete(screen: NSScreen, rect: NSRect) {
-        overlay = nil
+        defer { overlay = nil }
         handleSelection(screen: screen, rect: rect)
     }
 
