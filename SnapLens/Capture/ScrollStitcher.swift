@@ -32,9 +32,12 @@ final class ScrollStitcher {
     private var referenceSig: [Int32] = []  // per-row signature of `reference`
     private var referenceDetail: [Bool] = [] // rows of `reference` that have detail
     private var stitched: [UInt8] = []      // finished rows, top to bottom
+    // Keep the furthest viewport intact when the user scrolls back up.
+    private var tail: [UInt8] = []
     private var started = false
-    /// Row of `reference` where the stitched image currently ends.
-    private var covered = 0
+    /// Absolute page positions of the current and furthest accepted frames.
+    private var offset = 0
+    private var furthest = 0
 
     init(width: Int, height: Int, colorSpace: CGColorSpace?) {
         self.width = width
@@ -45,7 +48,7 @@ final class ScrollStitcher {
 
     /// Height in pixels of the result if we stopped now.
     var totalHeight: Int {
-        started ? stitched.count / bytesPerRow + max(0, height - covered) : height
+        height + furthest
     }
 
     // MARK: - Adding frames
@@ -57,6 +60,7 @@ final class ScrollStitcher {
     }
 
     func add(frame: [UInt8]) -> Status {
+        guard frame.count == bytesPerRow * height else { return .lost }
         let sig = signature(of: frame)
         let detail = detailRows(of: sig)
         guard !reference.isEmpty else {
@@ -79,65 +83,75 @@ final class ScrollStitcher {
 
         let lo = top, hi = h - bottom    // rows that scroll: lo ..< hi
         let span = hi - lo
-        let minOverlap = max(24, span / 6)
-        guard span > minOverlap + 2 else { return .lost }
+        // A blinking caret or a small animation is not a scroll.
+        if span < 6 { return .unchanged }
+        let minOverlap = max(10, span / 5)
+        guard span > minOverlap else { return .lost }
         let maxShift = span - minOverlap
-
-        // Find the shift s where reference[y] == frame[y - s].
-        // Cost = share of detailed rows that do NOT line up. Flat rows (plain
-        // background) are skipped: they match at any shift and prove nothing.
         let tolerance = Int32(width) * 3
-        let minRows = 12
+        let minRows = min(12, max(4, span / 12))
         var bestShift = 0
-        var bestCost = Double.greatestFiniteMagnitude
-        for magnitude in 0...maxShift {
-            for s in (magnitude == 0 ? [0] : [magnitude, -magnitude]) {
+        var bestScore = 0.0
+        // Sample both parities on short selections. Score real evidence of
+        // movement, so stationary sidebars cannot outvote the moving text.
+        let stride = span > 240 ? 2 : 1
+        for magnitude in 1...maxShift {
+            for s in [magnitude, -magnitude] {
                 let from = max(lo, lo + s), to = min(hi, hi + s)
-                var rows = 0
-                var good = 0
+                var rows = 0, good = 0, moved = 0
                 var y = from
                 while y < to {
                     if referenceDetail[y] || detail[y - s] {
                         rows += 1
-                        if rowDiff(referenceSig, y, sig, y - s) < tolerance { good += 1 }
+                        if rowDiff(referenceSig, y, sig, y - s) < tolerance {
+                            good += 1
+                            if rowDiff(referenceSig, y, sig, y) >= tolerance { moved += 1 }
+                        }
                     }
-                    y += 2
+                    y += stride
                 }
-                guard rows >= minRows else { continue }
-                let cost = 1 - Double(good) / Double(rows)
-                // Strictly better only: on a tie the smaller shift (seen first) wins.
-                if cost < bestCost - 1e-6 {
-                    bestCost = cost
+                guard rows >= minRows, moved >= max(3, minRows / 2) else { continue }
+                let ratio = Double(good) / Double(rows)
+                guard ratio >= 0.72 else { continue }
+                // A tiny coincidental match must not beat a much longer overlap.
+                let score = ratio - 0.12 / sqrt(Double(moved))
+                if score > bestScore {
                     bestShift = s
+                    bestScore = score
                 }
             }
         }
-
-        // At least 70% of the detailed rows must line up.
-        guard bestCost < 0.3 else { return .lost }
         let s = bestShift
-        if s == 0 { return .unchanged }
-
-        if !started {
-            if s < 0 {                    // scrolled up before anything was kept
-                reference = frame
-                referenceSig = sig
-                referenceDetail = detail
-                return .scrolledUp
+        if s == 0 {
+            var changed = 0
+            for y in lo..<hi where rowDiff(referenceSig, y, sig, y) >= tolerance {
+                changed += 1
             }
-            started = true
-            covered = hi
-            stitched.append(contentsOf: reference[0 ..< hi * bytesPerRow])
+            return changed <= max(4, h / 60) ? .unchanged : .lost
         }
 
-        // Reference row `covered` is frame row `covered - s`.
-        let start = max(0, covered - s)
-        let end = max(start, hi)
-        let added = end - start
-        if added > 0, start < h {
-            stitched.append(contentsOf: frame[start * bytesPerRow ..< min(end, h) * bytesPerRow])
+        if !started && s < 0 {
+            reference = frame
+            referenceSig = sig
+            referenceDetail = detail
+            return .scrolledUp
         }
-        covered = end
+        offset += s
+        let added = max(0, offset - furthest)
+        if added > 0 {
+            // Cut inside the overlap, away from sticky bars and loading edges.
+            // Keep the rest of the newest viewport unmodified until the next cut.
+            let seam = max(stitched.count / bytesPerRow, furthest + (lo + hi + added) / 2)
+            let start = stitched.count / bytesPerRow - furthest
+            let end = seam - furthest
+            let previous = started ? tail : reference
+            if end > start {
+                stitched.append(contentsOf: previous[start * bytesPerRow ..< end * bytesPerRow])
+            }
+            tail = frame
+            furthest = offset
+            started = true
+        }
         reference = frame
         referenceSig = sig
         referenceDetail = detail
@@ -151,9 +165,9 @@ final class ScrollStitcher {
         var data = stitched
         if !started {
             data = reference
-        } else if covered < height {
-            // Rows below the stitched part of the last frame (sticky footer, tail).
-            data.append(contentsOf: reference[covered * bytesPerRow ..< height * bytesPerRow])
+        } else {
+            let start = data.count / bytesPerRow - furthest
+            data.append(contentsOf: tail[(start * bytesPerRow)...])
         }
         let rows = data.count / bytesPerRow
         guard rows > 0, let provider = CGDataProvider(data: Data(data) as CFData) else { return nil }
@@ -183,11 +197,12 @@ final class ScrollStitcher {
     private func signature(of frame: [UInt8]) -> [Int32] {
         var sig = [Int32](repeating: 0, count: height * buckets)
         let w = width, b = buckets, stride = bytesPerRow
+        // Ignore narrow edge strips where transient scrollbars appear.
         frame.withUnsafeBufferPointer { px in
             sig.withUnsafeMutableBufferPointer { out in
                 for y in 0 ..< height {
                     let row = y * stride
-                    for x in 0 ..< w {
+                    for x in (w / 32) ..< (w - w / 32) {
                         let i = row + x * 4
                         out[y * b + x * b / w] += Int32(px[i]) + Int32(px[i + 1]) + Int32(px[i + 2])
                     }

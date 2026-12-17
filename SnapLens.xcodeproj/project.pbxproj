@@ -15,6 +15,7 @@
 		25253BFC9AD70AA22702F626 /* AnnotationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6068EF218E88DE3029E5503B /* AnnotationController.swift */; };
 		2AF2B9D45C8E2EAD4DCB7A25 /* OverlayWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 421D412AA8B743A7FDC26590 /* OverlayWindow.swift */; };
 		2BD5DE86F8E75866196C58D5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3B509D9ECA7825B27D981A8C /* Assets.xcassets */; };
+		2D1283CA060E2D3306A751C4 /* ScrollDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4F3931DB896E81C7B502027 /* ScrollDriver.swift */; };
 		321EAD2F6696E1EC4090892F /* Clipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0BC03FFEFA7D8A58A7FC8E /* Clipboard.swift */; };
 		36D35EED8448D205F64C975E /* ScrollStitcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2978F7C2E57FF976C54293E /* ScrollStitcher.swift */; };
 		3EECBB206EA86A470606C854 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE84B1D541F41257B6B586DC /* AppDelegate.swift */; };
@@ -62,6 +63,7 @@
 		A2978F7C2E57FF976C54293E /* ScrollStitcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollStitcher.swift; sourceTree = "<group>"; };
 		AA7907832E60B7CDF65B78BD /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
 		AEF0FB10FD5F4B15B1C41A69 /* ScreenshotCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotCapture.swift; sourceTree = "<group>"; };
+		E4F3931DB896E81C7B502027 /* ScrollDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollDriver.swift; sourceTree = "<group>"; };
 		E632561D9C0FC15BF5DA686D /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		EAE32089517ECADF44A4F369 /* SelectionOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionOverlayView.swift; sourceTree = "<group>"; };
 		EE84B1D541F41257B6B586DC /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -91,6 +93,7 @@
 				AA7907832E60B7CDF65B78BD /* ScreenRecorder.swift */,
 				AEF0FB10FD5F4B15B1C41A69 /* ScreenshotCapture.swift */,
 				6F87996F3DA8796B5028FE59 /* ScrollCaptureSession.swift */,
+				E4F3931DB896E81C7B502027 /* ScrollDriver.swift */,
 				A2978F7C2E57FF976C54293E /* ScrollStitcher.swift */,
 			);
 			path = Capture;
@@ -277,6 +280,7 @@
 				FF1F44A0A1F7550BFD2A0A65 /* ScreenRecorder.swift in Sources */,
 				A9BA5E47C161E40CB5D79E10 /* ScreenshotCapture.swift in Sources */,
 				1752D95E802C494706AECDC1 /* ScrollCaptureSession.swift in Sources */,
+				2D1283CA060E2D3306A751C4 /* ScrollDriver.swift in Sources */,
 				36D35EED8448D205F64C975E /* ScrollStitcher.swift in Sources */,
 				7D5227F0158D8324D61295F0 /* SelectionOverlayController.swift in Sources */,
 				93D2DC67E9535AA0B62CE6A4 /* SelectionOverlayView.swift in Sources */,

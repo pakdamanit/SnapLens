@@ -20,6 +20,7 @@ final class ScrollCaptureSession {
     private var task: Task<Void, Never>?
     private var cancelled = false
     private var auto = false
+    private var manualButton: NSButton?
     private var completed = false
 
     /// Hard cap so a forgotten session cannot eat all memory.
@@ -27,6 +28,11 @@ final class ScrollCaptureSession {
 
     /// `rect` is in points, top-left origin, relative to `screen`.
     func start(screen: NSScreen, rect: NSRect) {
+        guard rect.height >= 40, rect.width >= 32 else {
+            Notifier.error("Select a larger region so scrolling frames can overlap.")
+            onFinish?(nil)
+            return
+        }
         let auto = Permissions.hasAccessibility(prompt: true)
         showWindows(screen: screen, rect: rect, auto: auto)
 
@@ -42,7 +48,7 @@ final class ScrollCaptureSession {
             CGWarpMouseCursorPosition(center)
         }
         // One scroll step, in points. Small enough to keep a big overlap.
-        let firstStep = max(60, min(Int(rect.height * 0.4), 400))
+        let firstStep = max(1, min(Int(rect.height * 0.28), 260))
 
         let scale = screen.backingScaleFactor
         let displayID = screen.displayID
@@ -52,11 +58,9 @@ final class ScrollCaptureSession {
             // windows to exclude.
             try? await Task.sleep(nanoseconds: 120_000_000)
 
-            var step = firstStep
-            var still = 0            // frames in a row with no movement
-            var moved = false        // did the page move after the last scroll?
-            var deadScrolls = 0      // scrolls in a row that moved nothing
-            var lostTries = 0
+            var driver = ScrollDriver(step: firstStep)
+            var failures = 0
+            var failure: String?
 
             if let displayID = displayID,
                let (filter, config) = await ScreenshotCapture.makeFilter(displayID: displayID,
@@ -64,6 +68,7 @@ final class ScrollCaptureSession {
                 capture: while !Task.isCancelled {
                     if let frame = try? await SCScreenshotManager.captureImage(
                         contentFilter: filter, configuration: config) {
+                        failures = 0
                         if stitcher == nil {
                             stitcher = ScrollStitcher(width: frame.width, height: frame.height,
                                                       colorSpace: frame.colorSpace)
@@ -71,48 +76,36 @@ final class ScrollCaptureSession {
                         guard let s = stitcher else { break }
                         let status = s.add(frame)
                         let total = s.totalHeight
-                        await MainActor.run { self?.update(status: status, totalRows: total) }
-                        if total >= ScrollCaptureSession.maxPixelRows { break }
-
-                        if auto {
-                            switch status {
-                            case .first:
-                                Self.scroll(by: step)
-                            case .appended, .scrolledUp:
-                                moved = true
-                                still = 0
-                                lostTries = 0
-                            case .unchanged:
-                                still += 1
-                                // Wait until the page stands still, then scroll again.
-                                if still >= 2 {
-                                    if moved {
-                                        deadScrolls = 0
-                                    } else {
-                                        deadScrolls += 1
-                                        // Nothing moves any more: end of the page.
-                                        if deadScrolls >= 3 { break capture }
-                                    }
-                                    Self.scroll(by: step)
-                                    moved = false
-                                    still = 0
-                                }
-                            case .lost:
-                                still += 1
-                                // Jumped too far: go back and use smaller steps.
-                                if still >= 4 {
-                                    lostTries += 1
-                                    if lostTries > 5 { break capture }
-                                    Self.scroll(by: -step)
-                                    step = max(40, step / 2)
-                                    moved = false
-                                    still = 0
-                                }
+                        if Task.isCancelled { break }
+                        let enabled = await MainActor.run {
+                            self?.update(status: status, totalRows: total)
+                            return self?.auto == true
+                        }
+                        if total >= ScrollCaptureSession.maxPixelRows {
+                            failure = "Reached the capture height limit. Saved the rows captured so far."
+                            break
+                        }
+                        if enabled {
+                            switch driver.next(status, now: ProcessInfo.processInfo.systemUptime) {
+                            case .wait: break
+                            case .scroll(let points):
+                                if !Task.isCancelled { Self.scroll(by: points, at: center) }
+                            case .finish: break capture
+                            case .manual:
+                                await MainActor.run { self?.useManualMode() }
                             }
                         }
+                    } else {
+                        failures += 1
+                        if failures >= 5 {
+                            failure = "Screen capture interrupted. Check Screen Recording access."
+                            break
+                        }
                     }
-                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    try? await Task.sleep(nanoseconds: 45_000_000)
                 }
+            } else {
+                failure = "Could not start scrolling capture. Check Screen Recording access."
             }
 
             var image: NSImage?
@@ -121,15 +114,20 @@ final class ScrollCaptureSession {
                                                           height: CGFloat(cg.height) / scale))
             }
             let result = image
-            await MainActor.run { self?.complete(result) }
+            let warning = failure
+            await MainActor.run {
+                if let warning, self?.cancelled == false { Notifier.error(warning) }
+                self?.complete(result)
+            }
         }
     }
 
     /// Scrolls the window under the pointer. Positive = down.
-    private static func scroll(by points: Int) {
+    private static func scroll(by points: Int, at center: CGPoint) {
         guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                   wheelCount: 1, wheel1: Int32(-points),
                                   wheel2: 0, wheel3: 0) else { return }
+        event.location = center
         event.post(tap: .cghidEventTap)
     }
 
@@ -174,7 +172,7 @@ final class ScrollCaptureSession {
     private func update(status: ScrollStitcher.Status, totalRows: Int) {
         switch status {
         case .lost:
-            label?.stringValue = auto ? "Retrying…" : "Too fast. Scroll back up a little."
+            label?.stringValue = auto ? "Finding overlap…" : "Scroll back up a little to align"
         default:
             label?.stringValue = auto ? "Scrolling… \(totalRows) px"
                                       : "Scroll down slowly · \(totalRows) px"
@@ -208,7 +206,7 @@ final class ScrollCaptureSession {
         text.textColor = .white
         text.font = NSFont.systemFont(ofSize: 12, weight: .medium)
         text.translatesAutoresizingMaskIntoConstraints = false
-        text.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        text.widthAnchor.constraint(equalToConstant: 215).isActive = true
         label = text
 
         let done = NSButton(title: "Done", target: self, action: #selector(doneClicked))
@@ -217,7 +215,12 @@ final class ScrollCaptureSession {
         let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
         cancelButton.bezelStyle = .rounded
 
-        let stack = NSStackView(views: [text, done, cancelButton])
+        let manual = NSButton(title: "Manual", target: self, action: #selector(useManualMode))
+        manual.bezelStyle = .rounded
+        manual.toolTip = "Stop automatic scrolling and continue by hand"
+        manualButton = manual
+        manual.isHidden = !auto
+        let stack = NSStackView(views: [text, manual, done, cancelButton])
         stack.orientation = .horizontal
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 8)
@@ -256,6 +259,12 @@ final class ScrollCaptureSession {
         window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+    }
+
+    @objc private func useManualMode() {
+        auto = false
+        manualButton?.isEnabled = false
+        label?.stringValue = "Scroll slowly, then click Done"
     }
 
     @objc private func doneClicked() { finish() }

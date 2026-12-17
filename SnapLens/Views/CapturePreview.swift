@@ -264,12 +264,12 @@ private final class PreviewView: NSView, NSDraggingSource {
             menu.addItem(i)
         }
         item("Save to Documents", .save(.documentDirectory))
-        item("Save to Pictures", .save(.picturesDirectory))
         menu.addItem(.separator())
         item("Open", .open)
         item("Copy", .copy)
         item("Copy Path", .copyPath)
         item("Save to Downloads", .save(.downloadsDirectory))
+        item("Save to Pictures", .save(.picturesDirectory))
         item("Share Link", .share)
         item("Show in Finder", .reveal)
         menu.addItem(.separator())

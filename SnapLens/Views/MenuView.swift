@@ -203,12 +203,12 @@ private struct CaptureTile: View {
         .help(url.lastPathComponent)
         .contextMenu {
             Button("Save to Documents") { coordinator.saveCopy(url, to: .documentDirectory) }
-            Button("Save to Pictures") { coordinator.saveCopy(url, to: .picturesDirectory) }
             Divider()
             Button("Open") { coordinator.openCapture(url) }
             Button("Copy") { coordinator.copyCapture(url) }
             Button("Copy Path") { coordinator.copyPath(url) }
             Button("Save to Downloads") { coordinator.saveCopy(url, to: .downloadsDirectory) }
+            Button("Save to Pictures") { coordinator.saveCopy(url, to: .picturesDirectory) }
             if isImage {
                 Button(isShared ? "Copy Share Link" : "Share Link") { coordinator.shareCapture(url) }
             }
