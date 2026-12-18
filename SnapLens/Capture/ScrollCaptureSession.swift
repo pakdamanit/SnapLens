@@ -93,11 +93,8 @@ final class ScrollCaptureSession {
                         }
                         wasAutomatic = enabled
                         if enabled {
-                            if waitingForOverlap, case .lost = status {
-                                await MainActor.run { self?.label?.stringValue = "Scroll up to resume automatically" }
-                                try? await Task.sleep(nanoseconds: 24_000_000)
-                                continue capture
-                            }
+                            // Prime the driver with the first frame after Resume,
+                            // then let normal recovery handle brief mismatches.
                             let observation: ScrollStitcher.Status = waitingForOverlap ? .first : status
                             waitingForOverlap = false
                             switch driver.next(observation, now: ProcessInfo.processInfo.systemUptime) {
@@ -192,7 +189,7 @@ final class ScrollCaptureSession {
     private func update(status: ScrollStitcher.Status, totalRows: Int) {
         switch status {
         case .lost:
-            label?.stringValue = auto ? "Finding overlap…" : "Scroll up slowly to reconnect"
+            label?.stringValue = auto ? "Aligning…" : "Scroll slowly to continue"
         default:
             label?.stringValue = auto ? "Scrolling… \(totalRows) px"
                                       : "Scroll down slowly · \(totalRows) px"

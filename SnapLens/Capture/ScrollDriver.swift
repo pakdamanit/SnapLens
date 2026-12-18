@@ -23,7 +23,7 @@ struct ScrollDriver {
             if lostSince == nil { lostSince = now }
             guard let since = lostSince, now - since >= 0.45 else { return .wait }
             // Only undo movement requested since the last accepted frame.
-            guard rewindBudget > 0, recoveryCount < 3 else { return .manual }
+            guard rewindBudget > 0, recoveryCount < 6 else { return .manual }
             let back = min(rewindBudget, max(1, (step + 1) / 2))
             rewindBudget -= back
             lostSince = now

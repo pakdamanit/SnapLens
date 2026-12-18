@@ -65,7 +65,7 @@ precondition(retry.next(.unchanged, now: 0.8) == .scroll(40))
 precondition(retry.next(.lost, now: 1.2) == .wait)
 precondition(retry.next(.lost, now: 1.55) == .scroll(-20))
 precondition(retry.next(.lost, now: 2.0) == .scroll(-20))
-precondition(retry.next(.lost, now: 2.5) == .manual)
+precondition(retry.next(.lost, now: 3.2) == .manual)
 print("Scroll stitching and timing tests passed")
 import AppKit
 let page = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:640,pixelsHigh:2400,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
