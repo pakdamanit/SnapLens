@@ -58,7 +58,7 @@ struct ScrollDriver {
             }
             guard now - lastChange >= 0.06 else { return .wait }
             if !moved {
-                guard now - lastRequest >= 0.65 else { return .wait }
+                guard now - lastRequest >= 0.28 else { return .wait }
                 idleRequests += 1
                 if idleRequests >= 3 {
                     rewindBudget = 0
@@ -76,7 +76,7 @@ struct ScrollDriver {
 
     /// Ease in and out while preserving the exact signed point count.
     static func pulses(for points: Int) -> [Int] {
-        let count = min(9, abs(points))
+        let count = min(5, abs(points))
         guard count > 0 else { return [] }
         var previous = 0
         return (1...count).compactMap { index in

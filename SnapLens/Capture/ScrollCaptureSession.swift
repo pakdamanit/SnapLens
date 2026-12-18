@@ -48,7 +48,7 @@ final class ScrollCaptureSession {
             CGWarpMouseCursorPosition(center)
         }
         // One scroll step, in points. Small enough to keep a big overlap.
-        let firstStep = max(1, min(Int(rect.height * 0.15), 120))
+        let firstStep = max(1, min(Int(rect.height * 0.22), 180))
 
         let scale = screen.backingScaleFactor
         let displayID = screen.displayID
@@ -95,7 +95,7 @@ final class ScrollCaptureSession {
                         if enabled {
                             if waitingForOverlap, case .lost = status {
                                 await MainActor.run { self?.label?.stringValue = "Scroll up to resume automatically" }
-                                try? await Task.sleep(nanoseconds: 45_000_000)
+                                try? await Task.sleep(nanoseconds: 24_000_000)
                                 continue capture
                             }
                             let observation: ScrollStitcher.Status = waitingForOverlap ? .first : status
@@ -106,7 +106,7 @@ final class ScrollCaptureSession {
                                 for pulse in ScrollDriver.pulses(for: points) {
                                     guard !Task.isCancelled, await MainActor.run(body: { self?.auto == true }) else { break }
                                     Self.scroll(by: pulse, at: center)
-                                    try? await Task.sleep(nanoseconds: 12_000_000)
+                                    try? await Task.sleep(nanoseconds: 8_000_000)
                                 }
                                 continue capture
                             case .finish: break capture
@@ -122,7 +122,7 @@ final class ScrollCaptureSession {
                             break
                         }
                     }
-                    try? await Task.sleep(nanoseconds: 45_000_000)
+                    try? await Task.sleep(nanoseconds: 24_000_000)
                 }
             } else {
                 failure = "Could not start scrolling capture. Check Screen Recording access."
