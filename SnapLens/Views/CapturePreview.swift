@@ -215,7 +215,7 @@ private final class PreviewView: NSView, NSDraggingSource {
         buttonBarBack.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
         for (symbol, tip, kind) in [("doc.on.doc", "Copy", PreviewAction.copy),
                                     ("square.and.arrow.down", "Save to Documents", .save(.documentDirectory)),
-                                    ("photo", "Save to Pictures", .save(.picturesDirectory)),
+                                    ("arrow.down.circle", "Save to Downloads", .save(.downloadsDirectory)),
                                     ("doc.on.clipboard", "Copy path", .copyPath),
                                     ("link", "Share link", .share),
                                     ("folder", "Show in Finder", .reveal),
@@ -264,12 +264,11 @@ private final class PreviewView: NSView, NSDraggingSource {
             menu.addItem(i)
         }
         item("Save to Documents", .save(.documentDirectory))
+        item("Save to Downloads", .save(.downloadsDirectory))
         menu.addItem(.separator())
         item("Open", .open)
         item("Copy", .copy)
         item("Copy Path", .copyPath)
-        item("Save to Downloads", .save(.downloadsDirectory))
-        item("Save to Pictures", .save(.picturesDirectory))
         item("Share Link", .share)
         item("Show in Finder", .reveal)
         menu.addItem(.separator())
