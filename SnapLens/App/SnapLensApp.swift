@@ -32,11 +32,5 @@ struct SnapLensApp: App {
             .labelStyle(.iconOnly)
         }
         .menuBarExtraStyle(.window)
-
-        Settings {
-            SettingsView()
-                .environmentObject(appDelegate.state)
-                .environmentObject(appDelegate.coordinator)
-        }
     }
 }

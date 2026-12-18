@@ -48,7 +48,7 @@ final class ScrollCaptureSession {
             CGWarpMouseCursorPosition(center)
         }
         // One scroll step, in points. Small enough to keep a big overlap.
-        let firstStep = max(1, min(Int(rect.height * 0.28), 260))
+        let firstStep = max(1, min(Int(rect.height * 0.15), 120))
 
         let scale = screen.backingScaleFactor
         let displayID = screen.displayID
@@ -59,6 +59,8 @@ final class ScrollCaptureSession {
             try? await Task.sleep(nanoseconds: 120_000_000)
 
             var driver = ScrollDriver(step: firstStep)
+            var wasAutomatic = auto
+            var waitingForOverlap = false
             var failures = 0
             var failure: String?
 
@@ -85,14 +87,32 @@ final class ScrollCaptureSession {
                             failure = "Reached the capture height limit. Saved the rows captured so far."
                             break
                         }
+                        if enabled && !wasAutomatic {
+                            driver = ScrollDriver(step: max(1, firstStep / 2))
+                            waitingForOverlap = true
+                        }
+                        wasAutomatic = enabled
                         if enabled {
-                            switch driver.next(status, now: ProcessInfo.processInfo.systemUptime) {
+                            if waitingForOverlap, case .lost = status {
+                                await MainActor.run { self?.label?.stringValue = "Scroll up to resume automatically" }
+                                try? await Task.sleep(nanoseconds: 45_000_000)
+                                continue capture
+                            }
+                            let observation: ScrollStitcher.Status = waitingForOverlap ? .first : status
+                            waitingForOverlap = false
+                            switch driver.next(observation, now: ProcessInfo.processInfo.systemUptime) {
                             case .wait: break
                             case .scroll(let points):
-                                if !Task.isCancelled { Self.scroll(by: points, at: center) }
+                                for pulse in ScrollDriver.pulses(for: points) {
+                                    guard !Task.isCancelled, await MainActor.run(body: { self?.auto == true }) else { break }
+                                    Self.scroll(by: pulse, at: center)
+                                    try? await Task.sleep(nanoseconds: 12_000_000)
+                                }
+                                continue capture
                             case .finish: break capture
                             case .manual:
-                                await MainActor.run { self?.useManualMode() }
+                                wasAutomatic = false
+                                await MainActor.run { self?.setAutomatic(false) }
                             }
                         }
                     } else {
@@ -172,7 +192,7 @@ final class ScrollCaptureSession {
     private func update(status: ScrollStitcher.Status, totalRows: Int) {
         switch status {
         case .lost:
-            label?.stringValue = auto ? "Finding overlap…" : "Scroll back up a little to align"
+            label?.stringValue = auto ? "Finding overlap…" : "Scroll up slowly to reconnect"
         default:
             label?.stringValue = auto ? "Scrolling… \(totalRows) px"
                                       : "Scroll down slowly · \(totalRows) px"
@@ -215,7 +235,7 @@ final class ScrollCaptureSession {
         let cancelButton = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
         cancelButton.bezelStyle = .rounded
 
-        let manual = NSButton(title: "Manual", target: self, action: #selector(useManualMode))
+        let manual = NSButton(title: "Manual", target: self, action: #selector(toggleAutomatic))
         manual.bezelStyle = .rounded
         manual.toolTip = "Stop automatic scrolling and continue by hand"
         manualButton = manual
@@ -261,10 +281,15 @@ final class ScrollCaptureSession {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 
-    @objc private func useManualMode() {
-        auto = false
-        manualButton?.isEnabled = false
-        label?.stringValue = "Scroll slowly, then click Done"
+    @objc private func toggleAutomatic() {
+        setAutomatic(!auto)
+    }
+
+    private func setAutomatic(_ enabled: Bool) {
+        auto = enabled
+        manualButton?.title = enabled ? "Manual" : "Resume"
+        manualButton?.toolTip = enabled ? "Continue by hand" : "Resume automatic scrolling"
+        label?.stringValue = enabled ? "Checking overlap…" : "Scroll slowly, then click Done"
     }
 
     @objc private func doneClicked() { finish() }

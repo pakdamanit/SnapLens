@@ -17,7 +17,7 @@ Press **⌘⇧1** to freeze the screen, then drag over the area you want. To cap
 
 ## 🎬 Capture more
 
-- **Scrolling** joins overlapping frames into one image. Select the scrolling content and keep the page in front. With Accessibility permission, SnapLens scrolls automatically. Choose **Manual** to take over at any time. If alignment is lost, scroll back up slowly until the height starts updating, then continue down. Click **Done** or press ⌘⇧9 to save.
+- **Scrolling** joins overlapping frames into one image. Select the scrolling content and keep the page in front. With Accessibility permission, SnapLens scrolls automatically. Choose **Manual** to take over at any time. If alignment is lost, SnapLens briefly backs up and retries with smaller steps. If it pauses, click **Resume** and scroll up slowly until the frames reconnect. Automatic scrolling then continues. Click **Done** or press ⌘⇧9 to save.
 - **Record** saves a region of the screen as an MP4. Press **⌘⇧7** again to stop.
 
 ## 🔗 Sharing and preferences

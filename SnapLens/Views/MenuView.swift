@@ -3,9 +3,17 @@ import SwiftUI
 struct MenuView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var coordinator: CaptureCoordinator
-    @Environment(\.openSettings) private var openSettings
+    @State private var showingSettings = false
 
     var body: some View {
+        if showingSettings {
+            SettingsView { showingSettings = false }
+        } else {
+            captureMenu
+        }
+    }
+
+    private var captureMenu: some View {
         VStack(spacing: 13) {
             HStack(spacing: 7) {
                 Image("MenuBarLogo").renderingMode(.template).resizable()
@@ -71,7 +79,7 @@ struct MenuView: View {
 
             Divider()
             HStack {
-                Button { openSettings() } label: { Label("Settings", systemImage: "gearshape.fill") }
+                Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape.fill") }
                 Spacer()
                 Button { closeMenuThen { showAbout() } } label: { Label("About", systemImage: "info.circle") }
                     .help("SnapLens v\(appVersion)")
